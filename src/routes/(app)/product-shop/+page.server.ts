@@ -3,11 +3,15 @@ import { BASE_URL, APIKEY } from '$env/static/private';
 import { fail, error } from '@sveltejs/kit';
 import path from 'path';
 import fs from 'fs';
-import { readFile } from 'fs/promises';
 import PdfPrinter from 'pdfmake';
 import sharp from 'sharp';
 
 const idRemove = ["VEM139CGQ", "CL9USQKDE"];
+
+// Le foto nel PDF sono mostrate in un riquadro da 80pt: 160px bastano anche in stampa.
+// Optimizzare qui è ciò che tiene il catalogo nell'ordine di pochi MB invece che di decine.
+const IMAGE_MAX_EDGE = 160;
+const IMAGE_JPEG_QUALITY = 60;
 
 const fonts = {
 	Roboto: {
@@ -559,52 +563,148 @@ export const actions: Actions = {
 			});
 			const products = await response.json();
 
-			// Optimize all images in parallel BEFORE creating PDF
-			const optimizeImage = async (imagePath: string): Promise<Buffer> => {
-				try {
-					const image = sharp(imagePath);
-					const metadata = await image.metadata();
+			// Prepare every image before creating the PDF. A missing file gets the placeholder,
+			// but a file sharp cannot process is handed to pdfmake as a plain path: a failing
+			// image pipeline must never swap the real photos for "NO IMAGE AVAILABLE".
+			const NO_IMG = path.join(process.cwd(), 'uploads/no_img.jpg');
+			const imageErrors: string[] = [];
 
-					// If has transparency, flatten to white background first
-					if (metadata.hasAlpha) {
-						return await image
-							.resize(200, 200, {
-								fit: 'inside',
-								withoutEnlargement: true
-							})
-							.flatten({ background: '#ffffff' }) // White background
-							.jpeg({ quality: 70 })
-							.toBuffer();
-					}
+			// Il PDF mostra ogni foto in un riquadro da 80pt: 160px bastano anche in stampa.
+			// È questa ricodifica a tenere il catalogo nell'ordine di pochi MB.
+			const IMAGE_MAX_EDGE = 160;
+			const IMAGE_JPEG_QUALITY = 60;
 
-					// No transparency, convert directly to JPEG
-					return await image
-						.resize(200, 200, {
+			// Cache in memoria: riscaricare il catalogo non deve ricodificare 250 foto.
+			const imageCache = new Map<string, Buffer>();
+			const IMAGE_CACHE_MAX_ITEMS = 400;
+
+			// Su alcuni host sharp/libvips importa ma poi non apre NESSUN file: dopo due
+			// fallimenti passiamo al codificatore puro JavaScript, che non usa binari nativi.
+			let sharpFailures = 0;
+			const SHARP_FAILURE_LIMIT = 2;
+			const FORCE_PURE_JS = process.env.CATALOG_IMAGE_ENCODER === 'pure-js';
+
+			const imageCacheKey = (imagePath: string) => {
+				const stat = fs.statSync(imagePath);
+				return `${imagePath}|${stat.size}|${stat.mtimeMs}|${IMAGE_MAX_EDGE}|${IMAGE_JPEG_QUALITY}`;
+			};
+
+			const rememberImage = (key: string, buffer: Buffer) => {
+				if (imageCache.size >= IMAGE_CACHE_MAX_ITEMS) {
+					const oldest = imageCache.keys().next().value;
+					if (oldest) imageCache.delete(oldest);
+				}
+				imageCache.set(key, buffer);
+			};
+
+			// jimp è solo un ripiego: se il pacchetto non è installato sulla macchina il catalogo
+			// deve comunque uscire (con le foto originali) invece di far fallire tutta la pagina.
+			let jimpModule: Promise<typeof import('jimp')> | null = null;
+			const loadJimp = () => (jimpModule ??= import('jimp'));
+
+			/** Ridimensiona e ricodifica in JPEG senza dipendere da sharp. */
+			const encodeWithJimp = async (buffer: Buffer): Promise<Buffer> => {
+				const { Jimp } = await loadJimp();
+				const image = await Jimp.read(buffer);
+				const { width, height } = image.bitmap;
+				const scale = Math.min(1, IMAGE_MAX_EDGE / Math.max(width, height));
+				image.resize({
+					w: Math.max(1, Math.round(width * scale)),
+					h: Math.max(1, Math.round(height * scale))
+				});
+				// JPEG non ha alpha: appiattisce i PNG trasparenti su bianco invece che su nero.
+				const data = image.bitmap.data;
+				for (let i = 0; i < data.length; i += 4) {
+					const alpha = data[i + 3] / 255;
+					data[i] = Math.round(data[i] * alpha + 255 * (1 - alpha));
+					data[i + 1] = Math.round(data[i + 1] * alpha + 255 * (1 - alpha));
+					data[i + 2] = Math.round(data[i + 2] * alpha + 255 * (1 - alpha));
+					data[i + 3] = 255;
+				}
+				return Buffer.from(await image.getBuffer('image/jpeg', { quality: IMAGE_JPEG_QUALITY }));
+			};
+
+			const prepareImage = async (imagePath: string): Promise<Buffer | string> => {
+				if (!fs.existsSync(imagePath)) {
+					imageErrors.push(`${imagePath} (file mancante)`);
+					return NO_IMG;
+				}
+
+				const key = imageCacheKey(imagePath);
+				const cached = imageCache.get(key);
+				if (cached) return cached;
+
+				const buffer = await fs.promises.readFile(imagePath);
+
+				if (!FORCE_PURE_JS && sharpFailures < SHARP_FAILURE_LIMIT) {
+					try {
+						const image = sharp(buffer, { failOn: 'none', limitInputPixels: false });
+						const metadata = await image.metadata();
+						const resized = image.resize(IMAGE_MAX_EDGE, IMAGE_MAX_EDGE, {
 							fit: 'inside',
 							withoutEnlargement: true
-						})
-						.jpeg({ quality: 70 })
-						.toBuffer();
+						});
+						const optimized = await (metadata.hasAlpha ? resized.flatten({ background: '#ffffff' }) : resized)
+							.jpeg({ quality: IMAGE_JPEG_QUALITY, mozjpeg: true, chromaSubsampling: '4:2:0' })
+							.toBuffer();
+						rememberImage(key, optimized);
+						return optimized;
+					} catch (err) {
+						sharpFailures++;
+						imageErrors.push(`${imagePath} (sharp: ${(err as Error).message})`);
+					}
+				}
+
+				try {
+					const optimized = await encodeWithJimp(buffer);
+					rememberImage(key, optimized);
+					return optimized;
 				} catch (err) {
-					const fallbackPath = path.join(process.cwd(), 'uploads/no_img.jpg');
-					//return fs.readFileSync(fallbackPath);
-					return await readFile(fallbackPath);
+					// pdfmake/pdfkit leggono e incorporano il file originale: meglio una foto
+					// pesante che nessuna foto.
+					imageErrors.push(`${imagePath} (jimp: ${(err as Error).message})`);
+					return imagePath;
 				}
 			};
-			const imagePromises = products.map(async (product: any) => {
+
+			// Bounded concurrency: avviare ogni job insieme può esaurire la memoria di un host
+			// piccolo, e allora ogni immagine fallisce.
+			const prepareImages = async (
+				items: any[],
+				worker: (item: any) => Promise<Buffer | string>,
+				limit = 4
+			): Promise<(Buffer | string)[]> => {
+				const results: (Buffer | string)[] = new Array(items.length);
+				let cursor = 0;
+				const runner = async () => {
+					while (cursor < items.length) {
+						const index = cursor++;
+						results[index] = await worker(items[index]);
+					}
+				};
+				await Promise.all(Array.from({ length: Math.min(limit, items.length) }, runner));
+				return results;
+			};
+
+const preparedImages = await prepareImages(products, (product: any) => {
 				const productId = product.prodId.toString();
 				const primaryFile = product.uploadfiles?.find((f: any) => f.type === 'product-primary')?.fileName;
 				const imgPath = primaryFile
 					? path.join(process.cwd(), 'uploads/product', productId, primaryFile)
-					: path.join(process.cwd(), 'uploads/no_img.jpg');
+					: NO_IMG;
 
-				return optimizeImage(imgPath);
+				return prepareImage(imgPath);
 			});
 
-			const optimizedImages = await Promise.all(imagePromises);
-
 			// Load logo once
-			const logoBuffer = await optimizeImage(path.join(process.cwd(), 'uploads/dienchan_logo.jpg'));
+			const logoBuffer = await prepareImage(path.join(process.cwd(), 'uploads/dienchan_logo.jpg'));
+
+			if (imageErrors.length) {
+				console.error(
+					`downloadCatalog: ${imageErrors.length} immagini non ottimizzate`,
+					imageErrors.slice(0, 10)
+				);
+			}
 
 			const printer = new PdfPrinter(fonts);
 			const productContent: any[] = [
@@ -663,7 +763,7 @@ export const actions: Actions = {
 				productContent.push({
 					columns: [
 						{
-							image: optimizedImages[i], // Use pre-optimized buffer
+							image: preparedImages[i], // Optimized buffer or original file path
 							fit: [80, 80],
 							width: 85
 						},

@@ -29,6 +29,10 @@
 
 	const { data } = $props();
 	const { userData, auth, getMembership } = data;
+	// Tessera valida? hooks.server.ts azzera membershipStatus a scadenza passata, quindi è il
+	// flag canonico (stesso check di course-shop e course-detail): a un socio attivo la quota
+	// del piano non è dovuta, resta solo il contributo assicurativo di /insurance-new.
+	const hasActiveMembership = auth && userData?.membership?.membershipStatus === true;
 	const testimonials = [
 		{
 			name: 'Stefania Sica',
@@ -197,7 +201,11 @@
 	};
 
 	const nextStep = () => {
-		if (!isCurrentStepValid()) return;
+		if (!isCurrentStepValid()) {
+			notification.error('Completa i campi obbligatori di questo passaggio');
+			reportFirstInvalidField();
+			return;
+		}
 		if (currentStep < totalSteps) {
 			currentStep++;
 		}
@@ -240,17 +248,21 @@
 	};
 
 	const isStep2Valid = () => {
-		if (currentModal == 'new') {
-			if (!formData.address || !formData.city || !formData.postalCode || !formData.county || !formData.country || !formData.howDidYouKnow) {
+		if (!formData.address || !formData.city || !formData.postalCode || !formData.county || !formData.country) {
+			return false;
+		}
+
+		// La survey è richiesta su entrambi i tesseramenti (il server la pretende), non sul
+		// rinnovo dove il campo non esiste.
+		// Solo per una nuova iscrizione da non loggato: a un socio già registrato il server
+		// non chiede più la survey, quindi non deve bloccare il passaggio.
+		if (!auth && currentModal !== 'renew') {
+			if (!formData.howDidYouKnow) {
 				return false;
 			}
 
 			// Se ha selezionato presentazione o fiera, richiedi i dettagli
 			if ((formData.howDidYouKnow === 'presentazione' || formData.howDidYouKnow === 'fiera') && !formData.eventDetails) {
-				return false;
-			}
-		} else {
-			if (!formData.address || !formData.city || !formData.postalCode || !formData.county || !formData.country) {
 				return false;
 			}
 		}
@@ -349,15 +361,63 @@
 		};
 	};
 
+	// Nomi leggibili dei campi: il messaggio deve dire *cosa* manca, invece di lasciare il
+	// modale bloccato senza spiegazione.
+	const fieldLabels: Record<string, string> = {
+		name: 'Nome',
+		surname: 'Cognome',
+		email: 'Email',
+		password1: 'Password',
+		password2: 'Conferma password',
+		mobilePhone: 'Cellulare',
+		phone: 'Telefono',
+		address: 'Indirizzo',
+		city: 'Città',
+		county: 'Provincia',
+		postalCode: 'CAP',
+		country: 'Paese',
+		howDidYouKnow: 'Come ci hai conosciuto',
+		eventDetails: "Dettagli dell'evento",
+		payment: 'Metodo di pagamento',
+		agreement: 'Adesione al codice deontologico'
+	};
+
+	// Porta l'utente allo step che contiene il primo campo non valido e lo evidenzia.
+	const reportFirstInvalidField = async () => {
+		if (!formEl) return false;
+		const invalid = formEl.querySelector<HTMLInputElement | HTMLSelectElement>('input:invalid, select:invalid, textarea:invalid');
+		if (!invalid) return false;
+
+		const stepEl = invalid.closest('[data-step]') as HTMLElement | null;
+		const step = Number(stepEl?.dataset.step);
+		if (step && step !== currentStep) {
+			currentStep = step;
+			await tick();
+		}
+
+		invalid.scrollIntoView({ block: 'center', behavior: 'smooth' });
+		invalid.focus({ preventScroll: true });
+		invalid.reportValidity();
+		notification.error(`Controlla il campo: ${fieldLabels[invalid.name] || invalid.name || 'obbligatorio'}`);
+		return true;
+	};
+
 	// Validate locally, then let the server action take over: card payments come back with a
 	// Stripe redirect URL, bank transfer creates the order immediately.
 	const handleFinalSubmit = async () => {
+		checkoutError = null;
 		if (!isCurrentStepValid()) {
-			notification.error('Completa tutti i campi richiesti');
+			notification.error('Completa i campi obbligatori di questo passaggio');
+			await reportFirstInvalidField();
+			return;
+		}
+		// Only spin once the form is really going to submit: a blocked validation must never
+		// leave the modal covered by the loader with every button disabled.
+		if (formEl && !formEl.checkValidity()) {
+			await reportFirstInvalidField();
 			return;
 		}
 		loading = true;
-		checkoutError = null;
 		await tick();
 		if (formEl) {
 			formEl.requestSubmit();
@@ -546,9 +606,12 @@
 				<div class="p-6 flex flex-col flex-1">
 					<div class="text-center mb-6">
 						<p class="text-4xl font-bold text-blue-900">
-							95€ <span class="text-xl text-blue-700">annuali</span>
+							{hasActiveMembership ? '200€' : '225€'} <span class="text-xl text-blue-700">annuali</span>
 						</p>
-						<!-- <p class="text-sm text-gray-500 mt-1">25€ tessera ORDINARIA + 70€ Contributo praticate</p> -->
+						{#if hasActiveMembership}
+							<p class="text-xs text-green-700 mt-1">Tessera attiva: resta solo il contributo assicurativo</p>
+						{/if}
+						<!-- <p class="text-sm text-gray-500 mt-1">25€ tessera ORDINARIA + 200€ Contributo praticante</p> -->
 					</div>
 
 					<div class="flex justify-center mb-8">
@@ -574,9 +637,13 @@
 						</li>
 					</ul>
 					<div class="mt-auto">
-						<button class="btn bg-green-500 hover:bg-green-600 text-white w-full" onclick={() => onClickModal('newWithInsurance', null)}>
-							Diventa Socio Praticante
-						</button>
+						{#if hasActiveMembership}
+							<a href="/insurance-new" class="btn bg-green-500 hover:bg-green-600 text-white w-full">Acquista/Rinnova Contributo</a>
+						{:else}
+							<button class="btn bg-green-500 hover:bg-green-600 text-white w-full" onclick={() => onClickModal('newWithInsurance', null)}>
+								Diventa Socio Praticante
+							</button>
+						{/if}
 					</div>
 					<ul class="space-y-3 mt-2">
 						<li class="flex items-center">
@@ -802,7 +869,7 @@
 				</div>
 			</div>
 			<!-- Step 1 -->
-			<div class={currentStep === 1 ? 'block' : 'hidden'}>
+			<div class={currentStep === 1 ? 'block' : 'hidden'} data-step="1">
 				<div class="card bg-base-100 shadow-sm border border-base-200 p-4 rounded-lg mt-4">
 					<div class="card-title text-lg font-bold mb-4 pb-2 border-b">
 						{#if auth}
@@ -956,7 +1023,7 @@
 			</div>
 
 			<!-- Step 2 -->
-			<div class={currentStep === 2 ? 'block' : 'hidden'}>
+			<div class={currentStep === 2 ? 'block' : 'hidden'} data-step="2">
 				<div class="card bg-base-100 shadow-sm border border-base-200 p-4 rounded-lg mt-4">
 					<div class="card-title text-lg font-bold mb-4 pb-2 border-b">
 						{#if auth}
@@ -1056,49 +1123,51 @@
 					</div>
 				</div>
 
-				<!-- Nuova sezione: Come ci hai conosciuto -->
-				<div class="card bg-base-100 shadow-sm border border-base-200 p-4 rounded-lg mt-4">
-					<div class="card-title text-lg font-bold mb-4 pb-2 border-b">
-						<span>Come ci hai conosciuto?</span>
-					</div>
-
-					<div class="grid grid-cols-1 gap-4">
-						<div class="form-control w-full">
-							<label for="howDidYouKnow" class="label">
-								<span class="label-text font-medium">Seleziona un'opzione</span>
-							</label>
-							<select id="howDidYouKnow" class="select select-bordered w-full" name="howDidYouKnow" required bind:value={formData.howDidYouKnow}>
-								<option value="" disabled selected>Seleziona come ci hai conosciuto</option>
-								<option value="amico">Tramite un amico</option>
-								<option value="presentazione">Tramite una presentazione</option>
-								<option value="fiera">Tramite una fiera</option>
-								<option value="ricerca">Motore di ricerca</option>
-								<option value="altro">Altro</option>
-							</select>
+				{#if !auth}
+					<!-- Nuova sezione: Come ci hai conosciuto -->
+					<div class="card bg-base-100 shadow-sm border border-base-200 p-4 rounded-lg mt-4">
+						<div class="card-title text-lg font-bold mb-4 pb-2 border-b">
+							<span>Come ci hai conosciuto?</span>
 						</div>
 
-						{#if formData.howDidYouKnow === 'presentazione' || formData.howDidYouKnow === 'fiera'}
+						<div class="grid grid-cols-1 gap-4">
 							<div class="form-control w-full">
-								<label for="eventDetails" class="label">
-									<span class="label-text font-medium"> Indica l'evento, luogo o fiera </span>
+								<label for="howDidYouKnow" class="label">
+									<span class="label-text font-medium">Seleziona un'opzione</span>
 								</label>
-								<textarea
-									id="eventDetails"
-									name="eventDetails"
-									class="textarea textarea-bordered w-full"
-									placeholder="Descrivi l'evento, il luogo o la fiera..."
-									rows="3"
-									required
-									bind:value={formData.eventDetails}
-								></textarea>
+								<select id="howDidYouKnow" class="select select-bordered w-full" name="howDidYouKnow" required bind:value={formData.howDidYouKnow}>
+									<option value="" disabled selected>Seleziona come ci hai conosciuto</option>
+									<option value="amico">Tramite un amico</option>
+									<option value="presentazione">Tramite una presentazione</option>
+									<option value="fiera">Tramite una fiera</option>
+									<option value="ricerca">Motore di ricerca</option>
+									<option value="altro">Altro</option>
+								</select>
 							</div>
-						{/if}
+
+							{#if formData.howDidYouKnow === 'presentazione' || formData.howDidYouKnow === 'fiera'}
+								<div class="form-control w-full">
+									<label for="eventDetails" class="label">
+										<span class="label-text font-medium"> Indica l'evento, luogo o fiera </span>
+									</label>
+									<textarea
+										id="eventDetails"
+										name="eventDetails"
+										class="textarea textarea-bordered w-full"
+										placeholder="Descrivi l'evento, il luogo o la fiera..."
+										rows="3"
+										required
+										bind:value={formData.eventDetails}
+									></textarea>
+								</div>
+							{/if}
+						</div>
 					</div>
-				</div>
+				{/if}
 			</div>
 
 			<!-- Step 3 -->
-			<div class={currentStep === 3 ? 'block' : 'hidden'}>
+			<div class={currentStep === 3 ? 'block' : 'hidden'} data-step="3">
 				<div class="card bg-base-100 shadow-sm border border-base-200 p-4 rounded-lg mt-4">
 					<div class="card-title text-lg font-bold mb-4 pb-2 border-b">
 						<span>Metodo di Pagamento</span>
@@ -1129,9 +1198,7 @@
 					<div class="card bg-base-100 shadow-xl p-6" class:hidden={formData.payment !== 'Carta di credito'}>
 						<h3 class="text-xl font-semibold mb-4">Informazioni sulla carta di credito</h3>
 						<div class="form-control">
-							<p class="text-sm text-base-content/70">
-								Verrai reindirizzato al sito sicuro di Stripe per completare il pagamento con carta.
-							</p>
+							<p class="text-sm text-base-content/70">Verrai reindirizzato al sito sicuro di Stripe per completare il pagamento con carta.</p>
 						</div>
 						<p class="text-sm text-gray-500 mt-2">
 							<Lock size={14} class="inline-block mr-1" /> Le tue informazioni di pagamento sono protette e crittografate con 3D Secure.
@@ -1199,16 +1266,6 @@
 				{/if} -->
 
 				<input type="hidden" name="checkoutFlow" value={currentModal} />
-				<fieldset class="fieldset bg-base-100 border-base-300 rounded-box w-64 border p-4">
-					<legend class="fieldset-legend">richiesto*</legend>
-					<label class="label">
-						<input type="checkbox" class="checkbox" required bind:checked={formData.agreement} />
-						Adesione al codice deontologico e al regolamento dell'associazione -
-						<a href="https://riflessologiadienchan.it/wp-content/uploads/2021/04/STATUTO-ASS.NE-DIEN-CHAN-032021.pdf" target="_blank"
-							>LINK DOCUMENTO</a
-						>
-					</label>
-				</fieldset>
 			</div>
 			<!-- Navigation -->
 			<div class="flex justify-between mt-6">
@@ -1221,17 +1278,10 @@
 					<button type="button" class="btn btn-error btn-outline" onclick={onCloseModal}> Annulla </button>
 
 					{#if currentStep < totalSteps}
-						<button type="button" class="btn btn-primary" onclick={nextStep} disabled={!isCurrentStepValid()}> Continua </button>
+						<button type="button" class="btn btn-primary" onclick={nextStep} disabled={loading}> Continua </button>
 					{:else}
 						<!-- <button type="submit" class="btn btn-success" disabled={!isCurrentStepValid()}> Conferma Acquisto </button> -->
-						<button
-							type="button"
-							class="btn btn-success"
-							onclick={handleFinalSubmit}
-							disabled={!isCurrentStepValid() || loading || !formData.agreement}
-						>
-							Conferma Acquisto</button
-						>
+						<button type="button" class="btn btn-success" onclick={handleFinalSubmit} disabled={loading}> Conferma Acquisto</button>
 					{/if}
 				</div>
 			</div>
@@ -1271,7 +1321,7 @@
 				</div>
 			</div>
 			<!-- Step 1 -->
-			<div class={currentStep === 1 ? 'block' : 'hidden'}>
+			<div class={currentStep === 1 ? 'block' : 'hidden'} data-step="1">
 				<div class="card bg-base-100 shadow-sm border border-base-200 p-4 rounded-lg mt-4">
 					<div class="card-title text-lg font-bold mb-4 pb-2 border-b">
 						{#if auth}
@@ -1374,7 +1424,7 @@
 			</div>
 
 			<!-- Step 2 -->
-			<div class={currentStep === 2 ? 'block' : 'hidden'}>
+			<div class={currentStep === 2 ? 'block' : 'hidden'} data-step="2">
 				<div class="card bg-base-100 shadow-sm border border-base-200 p-4 rounded-lg mt-4">
 					<div class="card-title text-lg font-bold mb-4 pb-2 border-b">
 						{#if auth}
@@ -1476,7 +1526,7 @@
 			</div>
 
 			<!-- Step 3 -->
-			<div class={currentStep === 3 ? 'block' : 'hidden'}>
+			<div class={currentStep === 3 ? 'block' : 'hidden'} data-step="3">
 				<div class="card bg-base-100 shadow-sm border border-base-200 p-4 rounded-lg mt-4">
 					<div class="card-title text-lg font-bold mb-4 pb-2 border-b">
 						<span>Metodo di Pagamento</span>
@@ -1507,9 +1557,7 @@
 					<div class="card bg-base-100 shadow-xl p-6" class:hidden={formData.payment !== 'Carta di credito'}>
 						<h3 class="text-xl font-semibold mb-4">Informazioni sulla carta di credito</h3>
 						<div class="form-control">
-							<p class="text-sm text-base-content/70">
-								Verrai reindirizzato al sito sicuro di Stripe per completare il pagamento con carta.
-							</p>
+							<p class="text-sm text-base-content/70">Verrai reindirizzato al sito sicuro di Stripe per completare il pagamento con carta.</p>
 						</div>
 						<p class="text-sm text-gray-500 mt-2">
 							<Lock size={14} class="inline-block mr-1" /> Le tue informazioni di pagamento sono protette e crittografate con 3D Secure.
@@ -1576,16 +1624,6 @@
 				{/if} -->
 
 				<input type="hidden" name="checkoutFlow" value={currentModal} />
-				<fieldset class="fieldset bg-base-100 border-base-300 rounded-box w-64 border p-4">
-					<legend class="fieldset-legend">richiesto*</legend>
-					<label class="label">
-						<input type="checkbox" class="checkbox" required bind:checked={formData.agreement} />
-						Adesione al codice deontologico e al regolamento dell'associazione -
-						<a href="https://riflessologiadienchan.it/wp-content/uploads/2021/04/STATUTO-ASS.NE-DIEN-CHAN-032021.pdf" target="_blank"
-							>LINK DOCUMENTO</a
-						>
-					</label>
-				</fieldset>
 			</div>
 
 			<!-- Navigation -->
@@ -1599,17 +1637,10 @@
 					<button type="button" class="btn btn-error btn-outline" onclick={onCloseModal}> Annulla </button>
 
 					{#if currentStep < totalSteps}
-						<button type="button" class="btn btn-primary" onclick={nextStep} disabled={!isCurrentStepValid()}> Continua </button>
+						<button type="button" class="btn btn-primary" onclick={nextStep} disabled={loading}> Continua </button>
 					{:else}
 						<!-- <button type="submit" class="btn btn-success" disabled={!isCurrentStepValid()}> Conferma Acquisto </button> -->
-						<button
-							type="button"
-							class="btn btn-success"
-							onclick={handleFinalSubmit}
-							disabled={!isCurrentStepValid() || loading}
-						>
-							Conferma Acquisto</button
-						>
+						<button type="button" class="btn btn-success" onclick={handleFinalSubmit} disabled={loading}> Conferma Acquisto</button>
 					{/if}
 				</div>
 			</div>
@@ -1650,7 +1681,7 @@
 			</div>
 
 			<!-- Step 1 -->
-			<div class={currentStep === 1 ? 'block' : 'hidden'}>
+			<div class={currentStep === 1 ? 'block' : 'hidden'} data-step="1">
 				<div class="card bg-base-100 shadow-sm border border-base-200 p-4 rounded-lg mt-4">
 					<div class="card-title text-lg font-bold mb-4 pb-2 border-b">
 						<span>Registrazione</span>
@@ -1698,54 +1729,56 @@
 							<div class="validator-hint hidden">Inserire email valida</div>
 						</div>
 
-						<div class="form-control w-full">
-							<label for="password" class="label">
-								<span class="label-text font-medium">
-									Password <span class="text-xs"> (Almeno 8 caratteri con numeri e lettere) </span>
-								</span>
-							</label>
-							<div class="input validator input-bordered flex items-center gap-2 pr-2">
-								<Lock size={18} class="ml-2" />
-								<input
-									class="flex-1 outline-none bg-transparent"
-									id="password"
-									name="password1"
-									type="password"
-									placeholder="Inserisci la password"
-									aria-label="Password"
-									bind:value={password1}
-									minlength="8"
-									required
-									onblur={checkPasswordsMatch}
-								/>
+						{#if !auth}
+							<div class="form-control w-full">
+								<label for="password" class="label">
+									<span class="label-text font-medium">
+										Password <span class="text-xs"> (Almeno 8 caratteri con numeri e lettere) </span>
+									</span>
+								</label>
+								<div class="input validator input-bordered flex items-center gap-2 pr-2">
+									<Lock size={18} class="ml-2" />
+									<input
+										class="flex-1 outline-none bg-transparent"
+										id="password"
+										name="password1"
+										type="password"
+										placeholder="Inserisci la password"
+										aria-label="Password"
+										bind:value={password1}
+										minlength="8"
+										required
+										onblur={checkPasswordsMatch}
+									/>
+								</div>
+								<div class="validator-hint hidden">Inserire password valida</div>
 							</div>
-							<div class="validator-hint hidden">Inserire password valida</div>
-						</div>
 
-						<div class="form-control w-full">
-							<label for="password2" class="label">
-								<span class="label-text font-medium">
-									Conferma password {#if !passwordsMatch}
-										<span class="text-error text-xs"> (non corrispondente) </span>
-									{/if}</span
-								>
-							</label>
-							<div class="input validator input-bordered flex items-center gap-2 pr-2">
-								<Lock size={18} class="ml-2" color={passwordsMatch ? (password2 ? 'green' : 'currentColor') : 'red'} />
-								<input
-									class="flex-1 outline-none bg-transparent"
-									id="password2"
-									name="password2"
-									type="password"
-									placeholder="Conferma la password"
-									bind:value={password2}
-									minlength="8"
-									required
-									oninput={checkPasswordsMatch}
-								/>
+							<div class="form-control w-full">
+								<label for="password2" class="label">
+									<span class="label-text font-medium">
+										Conferma password {#if !passwordsMatch}
+											<span class="text-error text-xs"> (non corrispondente) </span>
+										{/if}</span
+									>
+								</label>
+								<div class="input validator input-bordered flex items-center gap-2 pr-2">
+									<Lock size={18} class="ml-2" color={passwordsMatch ? (password2 ? 'green' : 'currentColor') : 'red'} />
+									<input
+										class="flex-1 outline-none bg-transparent"
+										id="password2"
+										name="password2"
+										type="password"
+										placeholder="Conferma la password"
+										bind:value={password2}
+										minlength="8"
+										required
+										oninput={checkPasswordsMatch}
+									/>
+								</div>
+								<div class="validator-hint hidden">Inserire password valida</div>
 							</div>
-							<div class="validator-hint hidden">Inserire password valida</div>
-						</div>
+						{/if}
 
 						<div class="form-control w-full">
 							<label for="telefono" class="label">
@@ -1782,7 +1815,7 @@
 			</div>
 
 			<!-- Step 2 -->
-			<div class={currentStep === 2 ? 'block' : 'hidden'}>
+			<div class={currentStep === 2 ? 'block' : 'hidden'} data-step="2">
 				<div class="card bg-base-100 shadow-sm border border-base-200 p-4 rounded-lg mt-4">
 					<div class="card-title text-lg font-bold mb-4 pb-2 border-b">
 						<span>Indirizzo di Fatturazione/Spedizione</span>
@@ -1866,45 +1899,47 @@
 					</div>
 				</div>
 
-				<!-- Come ci hai conosciuto -->
-				<div class="card bg-base-100 shadow-sm border border-base-200 p-4 rounded-lg mt-4">
-					<div class="card-title text-lg font-bold mb-4 pb-2 border-b">
-						<span>Come ci hai conosciuto?</span>
-					</div>
-
-					<div class="grid grid-cols-1 gap-4">
-						<div class="form-control w-full">
-							<label for="howDidYouKnow" class="label">
-								<span class="label-text font-medium">Seleziona un'opzione</span>
-							</label>
-							<select id="howDidYouKnow" class="select select-bordered w-full" name="howDidYouKnow" required bind:value={formData.howDidYouKnow}>
-								<option value="" disabled selected>Seleziona come ci hai conosciuto</option>
-								<option value="amico">Tramite un amico</option>
-								<option value="presentazione">Tramite una presentazione</option>
-								<option value="fiera">Tramite una fiera</option>
-								<option value="ricerca">Motore di ricerca</option>
-								<option value="altro">Altro</option>
-							</select>
+				{#if !auth}
+					<!-- Come ci hai conosciuto -->
+					<div class="card bg-base-100 shadow-sm border border-base-200 p-4 rounded-lg mt-4">
+						<div class="card-title text-lg font-bold mb-4 pb-2 border-b">
+							<span>Come ci hai conosciuto?</span>
 						</div>
 
-						{#if formData.howDidYouKnow === 'presentazione' || formData.howDidYouKnow === 'fiera'}
+						<div class="grid grid-cols-1 gap-4">
 							<div class="form-control w-full">
-								<label for="eventDetails" class="label">
-									<span class="label-text font-medium"> Indica l'evento, luogo o fiera </span>
+								<label for="howDidYouKnow" class="label">
+									<span class="label-text font-medium">Seleziona un'opzione</span>
 								</label>
-								<textarea
-									id="eventDetails"
-									name="eventDetails"
-									class="textarea textarea-bordered w-full"
-									placeholder="Descrivi l'evento, il luogo o la fiera..."
-									rows="3"
-									required
-									bind:value={formData.eventDetails}
-								></textarea>
+								<select id="howDidYouKnow" class="select select-bordered w-full" name="howDidYouKnow" required bind:value={formData.howDidYouKnow}>
+									<option value="" disabled selected>Seleziona come ci hai conosciuto</option>
+									<option value="amico">Tramite un amico</option>
+									<option value="presentazione">Tramite una presentazione</option>
+									<option value="fiera">Tramite una fiera</option>
+									<option value="ricerca">Motore di ricerca</option>
+									<option value="altro">Altro</option>
+								</select>
 							</div>
-						{/if}
+
+							{#if formData.howDidYouKnow === 'presentazione' || formData.howDidYouKnow === 'fiera'}
+								<div class="form-control w-full">
+									<label for="eventDetails" class="label">
+										<span class="label-text font-medium"> Indica l'evento, luogo o fiera </span>
+									</label>
+									<textarea
+										id="eventDetails"
+										name="eventDetails"
+										class="textarea textarea-bordered w-full"
+										placeholder="Descrivi l'evento, il luogo o la fiera..."
+										rows="3"
+										required
+										bind:value={formData.eventDetails}
+									></textarea>
+								</div>
+							{/if}
+						</div>
 					</div>
-				</div>
+				{/if}
 
 				<!-- Codice Amico -->
 				<div class="card bg-base-100 shadow-sm border border-base-200 p-4 rounded-lg mt-4">
@@ -1954,7 +1989,7 @@
 			</div>
 
 			<!-- Step 3 -->
-			<div class={currentStep === 3 ? 'block' : 'hidden'}>
+			<div class={currentStep === 3 ? 'block' : 'hidden'} data-step="3">
 				<div class="card bg-base-100 shadow-sm border border-base-200 p-4 rounded-lg mt-4">
 					<div class="card-title text-lg font-bold mb-4 pb-2 border-b">
 						<span>Metodo di Pagamento</span>
@@ -1985,9 +2020,7 @@
 					<div class="card bg-base-100 shadow-xl p-6" class:hidden={formData.payment !== 'Carta di credito'}>
 						<h3 class="text-xl font-semibold mb-4">Informazioni sulla carta di credito</h3>
 						<div class="form-control">
-							<p class="text-sm text-base-content/70">
-								Verrai reindirizzato al sito sicuro di Stripe per completare il pagamento con carta.
-							</p>
+							<p class="text-sm text-base-content/70">Verrai reindirizzato al sito sicuro di Stripe per completare il pagamento con carta.</p>
 						</div>
 						<p class="text-sm text-gray-500 mt-2">
 							<Lock size={14} class="inline-block mr-1" /> Le tue informazioni di pagamento sono protette e crittografate con 3D Secure.
@@ -2025,7 +2058,7 @@
 
 						<div class="flex justify-between items-center py-2 border-b border-base-300">
 							<span class="text-base-content/80 font-medium">Contributo Socio Praticante (Assicurazione)</span>
-							<span class="font-semibold">70.00 €</span>
+							<span class="font-semibold">200.00 €</span>
 						</div>
 
 						{#if promoterId}
@@ -2039,8 +2072,8 @@
 
 						<div class="flex justify-between items-center pt-2 text-xl font-bold">
 							<span>Totale Finale</span>
-							<span class="text-primary">€ 95.00</span>
-							<input type="hidden" name="totalValue" value={95} />
+							<span class="text-primary">€ 225.00</span>
+							<input type="hidden" name="totalValue" value={225} />
 						</div>
 					</div>
 				</div>
@@ -2071,16 +2104,9 @@
 					<button type="button" class="btn btn-error btn-outline" onclick={onCloseModal}> Annulla </button>
 
 					{#if currentStep < totalSteps}
-						<button type="button" class="btn btn-primary" onclick={nextStep} disabled={!isCurrentStepValid()}> Continua </button>
+						<button type="button" class="btn btn-primary" onclick={nextStep} disabled={loading}> Continua </button>
 					{:else}
-						<button
-							type="button"
-							class="btn btn-success"
-							onclick={handleFinalSubmit}
-							disabled={!isCurrentStepValid() || loading}
-						>
-							Conferma Acquisto
-						</button>
+						<button type="button" class="btn btn-success" onclick={handleFinalSubmit} disabled={loading}> Conferma Acquisto </button>
 					{/if}
 				</div>
 			</div>

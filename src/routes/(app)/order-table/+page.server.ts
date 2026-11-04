@@ -424,7 +424,15 @@ export const actions: Actions = {
 				}
 			}
 
-			if (statusPayment === 'done' && oldStatusPayment === 'pending' && (type === 'course' || type === 'membership')) {
+			// Il piano "Socio praticante" (225 €) include la quota associativa: un ordine assicurativo
+			// con una voce membership nel carrello deve rinnovare la tessera alla conferma del bonifico,
+			// come fa il ramo carta (membership-insurance). Solo type 'insurance': i corsi aggiornano
+			// già la tessera in courseHandler, sommarla anche qui conterebbe due anni.
+			const insuranceIncludesMembership =
+				type === 'insurance' &&
+				(orderCartItems ?? []).some((item: any) => item?.type === 'membership');
+
+			if (statusPayment === 'done' && oldStatusPayment === 'pending' && (type === 'course' || type === 'membership' || insuranceIncludesMembership)) {
 				const targetUserId = (userId as string) || orderUserId;
 
 				// A vitalizio paid by bank transfer is granted HERE, when the money is confirmed.
@@ -474,7 +482,7 @@ export const actions: Actions = {
 						membershipSet['membership.membershipLevel'] = 'Socio vitalizio';
 						membershipSet['membership.membershipStatus'] = true;
 						membershipSet['membership.membershipExpiry'] = new Date(Date.now() + 36500 * 24 * 60 * 60 * 1000);
-					} else if (type === 'membership') {
+					} else if (type === 'membership' || insuranceIncludesMembership) {
 						// Rinnovo ANTICIPATO (tessera ancora valida) → un anno si somma alla scadenza
 						// attuale. Rinnovo TARDIVO o prima tessera → 12 mesi dalla data di pagamento
 						// confermato, che per il bonifico è questa conferma.
@@ -517,6 +525,74 @@ export const actions: Actions = {
 						if (!userUpdateFetch.ok) {
 							const errorText = await userUpdateFetch.text();
 							console.error('user update failed', userUpdateFetch.status, errorText);
+							return fail(400, { action: 'modify', success: false, message: errorText });
+						}
+					}
+				}
+			}
+
+			// Rinnovo dell'assicurazione pagato con bonifico: alla conferma del pagamento la
+			// copertura si somma alla scadenza attuale (o decorre da oggi se è già scaduta), come
+			// fa insuranceHandler per la carta. Una prima adesione non ha `insuranceExpiry` e
+			// resta in attesa del modulo firmato.
+			if (statusPayment === 'done' && oldStatusPayment === 'pending' && type === 'insurance') {
+				const targetUserId = (userId as string) || orderUserId;
+
+				if (targetUserId) {
+					const insuranceUserRes = await fetch(`${BASE_URL}/api/mongo/find`, {
+						method: 'POST',
+						body: JSON.stringify({
+							apiKey: APIKEY,
+							schema: 'user',
+							query: { userId: targetUserId },
+							projection: { _id: 0, insurance: 1 },
+							sort: { createdAt: -1 },
+							limit: 1,
+							skip: 0
+						}),
+						headers: {
+							'Content-Type': 'application/json'
+						}
+					});
+
+					if (!insuranceUserRes.ok) {
+						const errorText = await insuranceUserRes.text();
+						console.error('insurance user fetch failed', insuranceUserRes.status, errorText);
+						return fail(400, { action: 'modify', success: false, message: errorText });
+					}
+
+					const insuranceUser = await insuranceUserRes.json();
+					const storedExpiry = insuranceUser?.[0]?.insurance?.insuranceExpiry
+						? new Date(insuranceUser[0].insurance.insuranceExpiry)
+						: null;
+
+					if (storedExpiry && Number.isFinite(storedExpiry.getTime())) {
+						const newExpiry = storedExpiry.getTime() > Date.now() ? storedExpiry : new Date();
+						newExpiry.setFullYear(newExpiry.getFullYear() + 1);
+
+						const insuranceUpdateRes = await fetch(`${BASE_URL}/api/mongo/update`, {
+							method: 'POST',
+							body: JSON.stringify({
+								apiKey: APIKEY,
+								schema: 'user',
+								query: { userId: targetUserId },
+								update: {
+									$set: {
+										'insurance.insuranceStatus': true,
+										'insurance.insuranceExpiry': newExpiry
+									}
+								},
+								options: { upsert: false },
+								multi: false
+							}),
+							headers: {
+								'Content-Type': 'application/json'
+							}
+						});
+
+						if (!insuranceUpdateRes.ok) {
+							const errorText = await insuranceUpdateRes.text();
+							console.error('insurance user update failed', insuranceUpdateRes.status, errorText);
 							return fail(400, { action: 'modify', success: false, message: errorText });
 						}
 					}

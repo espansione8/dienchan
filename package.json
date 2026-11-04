@@ -1,6 +1,6 @@
 {
 	"name": "dienchan",
-  "version": "0.1.15",
+	"version": "0.1.17",
 	"private": true,
 	"scripts": {
 		"dev": "vite dev",
@@ -49,6 +49,7 @@
 		"@unpic/svelte": "^1.0.0",
 		"basic-ftp": "^5.0.5",
 		"drizzle-orm": "^0.44.5",
+		"jimp": "^1.6.1",
 		"jszip": "^3.10.1",
 		"mongoose": "^8.18.0",
 		"nanoid": "^5.1.5",

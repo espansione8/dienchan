@@ -17,7 +17,9 @@ const stripe = new Stripe(STRIPE_KEY_BACK, {
 	apiVersion: STRIPE_API // Use a stable API version https://docs.stripe.com/api/versioning
 });
 
-const INSURANCE_PRICE = 70;
+// Contributo Socio Praticante. Il totale del flusso è tessera (25 €) + 200 € = 225 €,
+// come mostrato nel riepilogo del modal e come nel flusso assicurazione separato.
+const INSURANCE_PRICE = 200;
 // Prezzi reali (confermati dall'utente): usati solo se il prodotto a DB non ha un prezzo.
 const VITALIZIO_FALLBACK = 390;
 const ORDINARIO_FALLBACK = 25;
@@ -269,7 +271,8 @@ export const actions: Actions = {
 		const eventDetails = (formData.get('eventDetails') as string) || '';
 
 		// ---- validation (nothing has been charged yet) ----
-		if (!name || !surname || !email || !address || !city || !county || !postalCode || !country || !payment || !howDidYouKnow) {
+		// "Come ci hai conosciuto?" riguarda solo una nuova iscrizione (utente non loggato).
+		if (!name || !surname || !email || !address || !city || !county || !postalCode || !country || !payment || (!locals.auth && !howDidYouKnow)) {
 			return fail(400, { action: 'new', success: false, message: 'Dati mancanti' });
 		}
 		if ((howDidYouKnow === 'presentazione' || howDidYouKnow === 'fiera') && !eventDetails) {
@@ -463,8 +466,25 @@ export const actions: Actions = {
 		}
 	},
 
-	/** Tesseramento + assicurazione (95 €) — always a new registration. */
+	/**
+	 * Tesseramento + assicurazione (225 €): nuova iscrizione, rinnovo della tessera per un socio
+	 * scaduto (il piano include la quota), oppure redirect al solo contributo assicurativo per
+	 * un socio ancora attivo — che la tessera ce l'ha già.
+	 */
 	newWithInsurance: async ({ request, fetch, locals, cookies }) => {
+		// hooks.server.ts azzera membershipStatus quando la scadenza è passata, quindi qui
+		// "attivo" significa tessera ancora valida: la quota del piano non è dovuta.
+		// Il redirect riusa il ramo payload.redirectUrl già gestito da formSubmit, perché
+		// questo callback non chiama update() e non applicherebbe un redirect(303).
+		if (locals.auth && locals.user?.membership?.membershipStatus === true) {
+			return {
+				action: 'newWithInsurance',
+				success: true,
+				message: 'La tua tessera è attiva: acquista solo il contributo assicurativo.',
+				payload: { redirectUrl: '/insurance-new' }
+			};
+		}
+
 		const formData = await request.formData();
 		const name = formData.get('name') as string;
 		const surname = formData.get('surname') as string;
@@ -483,7 +503,8 @@ export const actions: Actions = {
 		const eventDetails = (formData.get('eventDetails') as string) || '';
 		const promoterId = (formData.get('promoterId') as string) || '';
 
-		if (!name || !surname || !email || !address || !city || !county || !postalCode || !country || !payment || !howDidYouKnow) {
+		// "Come ci hai conosciuto?" riguarda solo una nuova iscrizione (utente non loggato).
+		if (!name || !surname || !email || !address || !city || !county || !postalCode || !country || !payment || (!locals.auth && !howDidYouKnow)) {
 			return fail(400, { action: 'newWithInsurance', success: false, message: 'Dati mancanti' });
 		}
 		if ((howDidYouKnow === 'presentazione' || howDidYouKnow === 'fiera') && !eventDetails) {

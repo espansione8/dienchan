@@ -79,11 +79,15 @@
 	// Mostra bottone rinnova se mancano meno di 14 giorni alla scadenza
 	const showRenewButton = $derived(hasActiveInsurance && daysUntilExpiry !== null && daysUntilExpiry <= 14 && daysUntilExpiry > 0);
 
-	// Nasconde il bottone acquista se c'è assicurazione attiva o ordine pendente
-	const hideAcquistaButton = $derived(hasActiveInsurance || hasPendingInsuranceOrder);
+	// Un socio già coperto sta acquistando un rinnovo, non una prima adesione.
+	const isRenewal = $derived(hasActiveInsurance);
+
+	// Nasconde il bottone acquista solo se c'è un ordine assicurativo in corso: anche il socio
+	// già coperto deve poter rinnovare in anticipo, senza restare scoperto alla scadenza.
+	const hideAcquistaButton = $derived(hasPendingInsuranceOrder);
 
 	// Formatta la data di scadenza
-	const formatExpiryDate = (dateString: string) => {
+	const formatExpiryDate = (dateString: string | Date) => {
 		const date = new Date(dateString);
 		return date.toLocaleDateString('it-IT', {
 			day: '2-digit',
@@ -91,6 +95,17 @@
 			year: 'numeric'
 		});
 	};
+
+	// Nuova scadenza del rinnovo: +1 anno dalla scadenza attuale (o da oggi se è già passata),
+	// la stessa regola che il server applica alla conferma del pagamento.
+	const newExpiryDate = $derived.by(() => {
+		if (!userData?.insurance?.insuranceExpiry) return null;
+		const current = new Date(userData.insurance.insuranceExpiry);
+		if (!Number.isFinite(current.getTime())) return null;
+		const base = current.getTime() > Date.now() ? current : new Date();
+		base.setFullYear(base.getFullYear() + 1);
+		return base;
+	});
 
 	// Trova l'ordine pendente più recente (già filtrato dal server)
 	const pendingOrder = $derived.by(() => {
@@ -157,6 +172,7 @@
 	};
 
 	const onClickModal = () => {
+		modalTitle = isRenewal ? 'Rinnovo Contributo Socio Praticante' : 'Acquisto Contributo Socio Praticante';
 		openModal = true;
 	};
 
@@ -484,7 +500,7 @@
 					<div class="p-6 flex flex-col">
 						<div class="text-center mb-6">
 							<p class="text-4xl font-bold text-blue-900">
-								70€ <span class="text-xl text-blue-700">annuali</span>
+								200€ <span class="text-xl text-blue-700">annuali</span>
 							</p>
 						</div>
 
@@ -506,8 +522,19 @@
 								<span>Supporto e attività riservate</span>
 							</li>
 						</ul>
+						{#if isRenewal && newExpiryDate}
+							<div class="alert alert-info mb-4 text-sm">
+								<Calendar class="h-4 w-4" />
+								<span>
+									Rinnovo anticipato: la copertura si somma alla scadenza attuale e la nuova scadenza sarà il
+									<strong>{formatExpiryDate(newExpiryDate)}</strong>.
+								</span>
+							</div>
+						{/if}
 						<div class="mt-auto">
-							<button class="btn btn-primary w-full" onclick={onClickModal}> Acquista Ora </button>
+							<button class="btn btn-primary w-full" onclick={onClickModal}>
+								{isRenewal ? 'Rinnova Ora' : 'Acquista Ora'}
+							</button>
 						</div>
 					</div>
 				</div>
@@ -773,9 +800,7 @@
 					<div class="card bg-base-100 shadow-xl p-6" class:hidden={formData.payment !== 'Carta di credito'}>
 						<h3 class="text-xl font-semibold mb-4">Informazioni sulla carta di credito</h3>
 						<div class="form-control">
-							<p class="text-sm text-base-content/70">
-								Verrai reindirizzato al sito sicuro di Stripe per completare il pagamento con carta.
-							</p>
+							<p class="text-sm text-base-content/70">Verrai reindirizzato al sito sicuro di Stripe per completare il pagamento con carta.</p>
 						</div>
 						<p class="text-sm text-gray-500 mt-2">
 							<Lock size={14} class="inline-block mr-1" /> Il pagamento è gestito da Stripe; i dati della carta non passano dai nostri server.
@@ -807,15 +832,28 @@
 						<h3 class="font-bold text-lg mb-2">Riepilogo Ordine</h3>
 
 						<div class="flex justify-between items-center py-2 border-b border-base-300">
-							<span class="text-base-content/80 font-medium">Contributo Socio Praticante Annuale</span>
-							<span class="font-semibold">€ 70.00</span>
+							<span class="text-base-content/80 font-medium">
+								{isRenewal ? 'Rinnovo Contributo Socio Praticante Annuale' : 'Contributo Socio Praticante Annuale'}
+							</span>
+							<span class="font-semibold">€ 200.00</span>
 						</div>
+
+						{#if isRenewal && userData?.insurance?.insuranceExpiry && newExpiryDate}
+							<div class="flex justify-between items-center py-2 border-b border-base-300 text-sm">
+								<span class="text-base-content/60">Scadenza attuale</span>
+								<span>{formatExpiryDate(userData.insurance.insuranceExpiry)}</span>
+							</div>
+							<div class="flex justify-between items-center py-2 border-b border-base-300 text-sm">
+								<span class="text-base-content/60">Nuova scadenza (+1 anno)</span>
+								<span class="font-semibold text-success">{formatExpiryDate(newExpiryDate)}</span>
+							</div>
+						{/if}
 
 						<div class="divider my-1"></div>
 
 						<div class="flex justify-between items-center pt-2 text-xl font-bold">
 							<span>Totale Finale</span>
-							<span class="text-primary">€ 70.00</span>
+							<span class="text-primary">€ 200.00</span>
 						</div>
 					</div>
 				</div>
@@ -837,7 +875,7 @@
 						<button type="button" class="btn btn-primary" onclick={nextStep} disabled={!isCurrentStepValid()}> Continua </button>
 					{:else}
 						<button type="button" class="btn btn-success" onclick={handleFinalSubmit} disabled={!isCurrentStepValid()}>
-							{#if showRenewButton}
+							{#if isRenewal}
 								Conferma Rinnovo
 							{:else}
 								Conferma Acquisto

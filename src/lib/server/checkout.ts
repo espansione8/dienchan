@@ -881,9 +881,10 @@ const membershipHandler: FlowHandler = async (pending) => {
 };
 
 /**
- * Insurance contribution (70 €). The buyer is always authenticated, so no account is created
- * and no auto-login is needed. The insurance only becomes active once the association confirms
- * it, so `insuranceStatus` stays false here — same as the original flow.
+ * Insurance contribution (200 €). The buyer is always authenticated, so no account is created
+ * and no auto-login is needed. A first purchase stays inactive (`insuranceStatus` false) until
+ * the association receives the signed module, same as the original flow. A renewal of an
+ * existing coverage is applied here, because the payment is already confirmed.
  */
 const insuranceHandler: FlowHandler = async (pending) => {
 	const p = pending.payload ?? {};
@@ -898,7 +899,32 @@ const insuranceHandler: FlowHandler = async (pending) => {
 		{ upsert: true, new: true }
 	);
 
-	await mongoUpdate('user', { userId }, { $set: { 'insurance.insuranceStatus': false } });
+	// Rinnovo ANTICIPATO (copertura ancora valida) → un anno si somma alla scadenza attuale.
+	// Rinnovo TARDIVO → 12 mesi dal pagamento confermato, cioè adesso. Stessa regola della
+	// tessera. `once()` rende sicuro il read-modify-write sui retry del webhook: senza, un
+	// secondo tentativo aggiungerebbe un altro anno.
+	// Prima adesione (nessuna scadenza salvata): resta in attesa del modulo firmato, come prima.
+	await once(pending, 'insuranceApplied', async () => {
+		const currentUser = await UserModel.findOne({ userId }).lean<any>();
+		const storedExpiry = currentUser?.insurance?.insuranceExpiry
+			? new Date(currentUser.insurance.insuranceExpiry)
+			: null;
+
+		if (!storedExpiry || !Number.isFinite(storedExpiry.getTime())) {
+			await mongoUpdate('user', { userId }, { $set: { 'insurance.insuranceStatus': false } });
+			return;
+		}
+
+		const expiry = storedExpiry.getTime() > Date.now() ? storedExpiry : new Date();
+		expiry.setFullYear(expiry.getFullYear() + 1);
+
+		await mongoUpdate('user', { userId }, {
+			$set: {
+				'insurance.insuranceStatus': true,
+				'insurance.insuranceExpiry': expiry
+			}
+		});
+	});
 
 	if (!p.mailSent) {
 		await postMailer(p.mailTemplate ?? 'new-insurance', p.mailTo ?? [pending.email], order.toJSON?.() ?? order);

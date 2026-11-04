@@ -10,7 +10,7 @@ const stripe = new Stripe(STRIPE_KEY_BACK, {
 	apiVersion: STRIPE_API
 });
 
-const INSURANCE_PRICE = 70;
+const INSURANCE_PRICE = 200;
 
 const INSURANCE_PRODUCT = {
 	title: 'Contributo Socio Praticante',

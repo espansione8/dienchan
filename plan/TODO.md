@@ -1,11 +1,10 @@
 # Todo
 
-### Summary - General (T-1..T-3)
-Portale SvelteKit 5 (DaisyUI/Tailwind, MongoDB+Mongoose, Stripe, nodemailer, pdfmake client-side) per l'associazione: membership, albo, corsi/eventi con certificati, shop con ordini e sconti, aree protette per user/riflessologo/formatore/admin, più un builder PDF condiviso ($lib/tools/trainingPdf) che stampa il riepilogo formazione dall'area personale e dal user-table. Invariante corsi ricorrenti: CQ112QCNK e F82B3JBZT sono sempre in vetrina ($or prodId) e re-iniettati dal filtro mese (recurringProdIds); course-detail salta listSubscribers/courseJoined per RECURRING_COURSES e instrada la mail a new-order-12massaggi, che brancha sul prodId (F82B3JBZT = corso del 15 di ogni mese con link Zoom dedicato; CQ112QCNK = template 12 Massaggi byte-identico). Le email di ordine mostrano nome/cognome/telefono del riflessologo titolare del corso (lookup non bloccante in new-order).
+### Summary - General (T-1..T-10)
+Portale SvelteKit 5 (DaisyUI/Tailwind, MongoDB, Stripe, nodemailer, pdfmake): membership, albo, corsi/eventi con certificati, shop con ordini/sconti, aree user/riflessologo/formatore/admin, più il builder PDF condiviso $lib/tools/trainingPdf. Rinnovi: tessera e assicurazione sommano un anno alla scadenza se ancora valida, altrimenti 12 mesi dal pagamento (carta: membershipHandler/insuranceHandler, bonifico: order-table pending→done); la prima adesione assicurativa resta inattiva fino al modulo firmato. Corsi ricorrenti CQ112QCNK e F82B3JBZT sempre in vetrina ($or prodId) e re-iniettati dal filtro mese; course-detail salta listSubscribers/courseJoined e manda la mail a new-order-12massaggi, che brancha sul prodId (F82B3JBZT = 15 di ogni mese, Zoom dedicato; CQ112QCNK = template byte-identico). Le email ordine mostrano nome/cognome/telefono del riflessologo titolare (lookup non bloccante in new-order).
 
-### Summary - T-6 (RISOLTA 2026-10-19 — regola decisa dall'utente)
-**Rinnovo ANTICIPATO: un anno si somma alla scadenza attuale. TARDIVO o prima tessera: 12 mesi dalla data di pagamento confermato.**
-Carta: `membershipHandler` legge la scadenza a DB dentro `once(pending, 'membershipApplied')` e somma, altrimenti parte da adesso; vitalizio 100 anni. Bonifico: stessa regola in `order-table` pending→done. Il `once()` serve: senza, un retry del webhook aggiungerebbe un anno.
+### Summary - T-9
+Card «Socio praticante»: ospite o senza tessera → modale 225 € (quota + assicurazione); tessera attiva → link e guardia server verso /insurance-new (200 €); scaduta → stesso modale, rinnovo 12 mesi. La conferma bonifico in order-table rinnova anche gli ordini insurance con voce membership. Vedi plan/NOTES.md T-9.
 
-### Summary - T-8
-La card di /course-shop mostra la città del corso (`product.location`) su una riga sotto la provincia, troncata a una riga con tooltip, e la nasconde quando vale "Online" (la provincia è già "Online"). Le altezze fisse sono passate a h-132/h-146 perché la riga in più tagliava il bottone; verificato a schermo: 67 card a 582px, zero clip. Vedi plan/GOTCHAS.md T-8.
+### Summary - T-10
+Chi ha già l'assicurazione vede la card di acquisto come un socio non assicurato, con bottone «Rinnova Ora», nuova scadenza calcolata (+1 anno dalla scadenza, o da oggi se già passata) e riepilogo del rinnovo. Il pagamento confermato (carta: insuranceHandler, bonifico: order-table) somma un anno alla copertura esistente; la prima adesione resta in attesa del modulo firmato. Vedi plan/NOTES.md T-10.
