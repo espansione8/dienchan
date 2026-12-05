@@ -59,6 +59,8 @@
 	let country = $state('');
 	let phone = $state('');
 	let mobilePhone = $state('');
+	let birthdate = $state('');
+	let fiscalCode = $state('');
 	let checkPass = $state(false);
 	let checkSecondPass = $state(false);
 	let namePublic = $state(false);
@@ -229,6 +231,8 @@
 		country = '';
 		phone = '';
 		mobilePhone = '';
+		birthdate = '';
+		fiscalCode = '';
 		password1 = '';
 		password2 = '';
 		// level = '';
@@ -281,6 +285,8 @@
 			country = item.country;
 			phone = item.phone;
 			mobilePhone = item.mobilePhone;
+			birthdate = item.birthdate ? String(item.birthdate).substring(0, 10) : '';
+			fiscalCode = item.fiscalCode || '';
 			password1 = item.password1;
 			level = item.level;
 			membershipStatus = item.membership.membershipStatus;
@@ -529,6 +535,7 @@
 					<th>Data registrazione</th>
 					<th>Email</th>
 					<th>Nome Cognome</th>
+					<th>Codice Fiscale</th>
 					<th>Livello</th>
 					<th>Dati utente</th>
 					<th>Punti</th>
@@ -587,6 +594,8 @@
 						<td>{row.email}</td>
 						<!-- Name and Surname -->
 						<td>{row.name} {row.surname}</td>
+						<!-- Codice fiscale -->
+						<td>{row.fiscalCode || '—'}</td>
 						<!-- Level, MembreshipLevel, Expire Date -->
 						<td>
 							{row.level}
@@ -635,6 +644,10 @@
 								<li>
 									<strong>Cellulare:</strong>
 									{row.mobilePhone}
+								</li>
+								<li>
+									<strong>Data di nascita:</strong>
+									{row.birthdate || '-'}
 								</li>
 							</ul>
 						</td>
@@ -1155,6 +1168,38 @@
 					/>
 				</label>
 			</div>
+			{#if currentModal == 'modify'}
+				<!-- Data di nascita -->
+				<div class="form-control col-span-12 md:col-span-6">
+					<label for="birthdate" class="form-label">
+						<p class="font-bold mb-2">Data di nascita</p>
+					</label>
+					<input
+						id="birthdate"
+						name="birthdate"
+						type="date"
+						class="input input-bordered w-full rounded-md mt-2"
+						bind:value={birthdate}
+					/>
+				</div>
+				<!-- Codice fiscale -->
+				<div class="form-control col-span-12 md:col-span-6">
+					<label for="fiscalCode" class="form-label">
+						<p class="font-bold mb-2">
+							Codice fiscale <span class="text-sm text-gray-600">(16 caratteri)</span>
+						</p>
+					</label>
+					<input
+						id="fiscalCode"
+						name="fiscalCode"
+						type="text"
+						class="input input-bordered w-full rounded-md mt-2 uppercase"
+						placeholder="RSSMRA80A01H501U"
+						maxlength="16"
+						bind:value={fiscalCode}
+					/>
+				</div>
+			{/if}
 			{#if currentModal == 'new'}
 				<!-- Password -->
 				<div class="form-control col-span-12">

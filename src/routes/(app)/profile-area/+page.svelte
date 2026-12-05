@@ -141,6 +141,9 @@
 	const isFormatore = $derived(level ? formatoreLevels.has(level.toLowerCase()) : false);
 
 	const checkMissingFields = () => {
+		// Finché mancano data di nascita e codice fiscale l'unico modale è quello obbligatorio del layout.
+		if (!userData.birthdate || !userData.fiscalCode) return;
+
 		const fields = [
 			{ value: name, label: 'Nome' },
 			{ value: surname, label: 'Cognome' },

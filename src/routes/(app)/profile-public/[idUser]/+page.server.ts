@@ -24,7 +24,7 @@ export const load: PageServerLoad = async ({ fetch, locals, params }) => {
 			apiKey,
 			schema: 'user', //product | order | user | layout | discount
 			query: { userId: params.idUser }, //IF USE Products.model -> types: course / product / membership / event
-			projection: { _id: 0, password: 0 }, // 0: exclude | 1: include
+			projection: { _id: 0, password: 0, fiscalCode: 0 }, // 0: exclude | 1: include
 			sort: { createdAt: -1 }, // 1:Sort ascending | -1:Sort descending
 			limit: 1,
 			skip: 0,

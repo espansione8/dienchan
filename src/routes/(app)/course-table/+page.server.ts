@@ -48,7 +48,7 @@ export const load: PageServerLoad = async ({ fetch, locals, url }) => {
 				],
 				status: "enabled" //IF USE Products.model -> types: course / product / membership / event
 			},
-			projection: { _id: 0, password: 0 },
+			projection: { _id: 0, password: 0, fiscalCode: 0 },
 			sort: { surname: 1 },
 			limit: 1000,
 			skip: 0
@@ -422,6 +422,9 @@ export const actions: Actions = {
 	// Aggiungi questa action nel tuo server.ts
 
 	toggleCertificationStatus: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'toggleCertificationStatus', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const prodId = formData.get('prodId');
 		const userId = formData.get('userId');
@@ -613,6 +616,15 @@ export const actions: Actions = {
 		}
 	},
 	resetCertifications: async ({ request, fetch, locals }) => {
+		// Verifica che l'utente sia admin o superadmin
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, {
+				action: 'resetCertifications',
+				success: false,
+				message: 'Permessi insufficienti'
+			});
+		}
+
 		const formData = await request.formData();
 		const prodId = formData.get('prodId');
 
@@ -621,15 +633,6 @@ export const actions: Actions = {
 				action: 'resetCertifications',
 				success: false,
 				message: 'ID corso mancante'
-			});
-		}
-
-		// Verifica che l'utente sia admin o superadmin
-		if (locals.user.level !== 'admin' && locals.user.level !== 'superadmin') {
-			return fail(403, {
-				action: 'resetCertifications',
-				success: false,
-				message: 'Permessi insufficienti'
 			});
 		}
 

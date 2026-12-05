@@ -45,7 +45,10 @@ export const load: PageServerLoad = async ({ fetch, locals, url }) => {
 };
 
 export const actions: Actions = {
-    new: async ({ request, fetch }) => {
+    new: async ({ request, fetch, locals }) => {
+        if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+            return fail(403, { action: 'new', success: false, message: 'Permessi insufficienti' });
+        }
         const formData = await request.formData();
         const title = formData.get('title') as string;
         const url = formData.get('url') as string;
@@ -91,7 +94,10 @@ export const actions: Actions = {
         }
     },
 
-    modify: async ({ request, fetch }) => {
+    modify: async ({ request, fetch, locals }) => {
+        if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+            return fail(403, { action: 'modify', success: false, message: 'Permessi insufficienti' });
+        }
         const formData = await request.formData();
         const videoId = formData.get('videoId') as string;
         const title = formData.get('title') as string;
@@ -141,7 +147,10 @@ export const actions: Actions = {
         }
     },
 
-    delete: async ({ request, fetch }) => {
+    delete: async ({ request, fetch, locals }) => {
+        if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+            return fail(403, { action: 'delete', success: false, message: 'Permessi insufficienti' });
+        }
         const formData = await request.formData();
         const videoId = formData.get('videoId') as string;
 
@@ -178,7 +187,10 @@ export const actions: Actions = {
         }
     },
 
-    toggleStatus: async ({ request, fetch }) => {
+    toggleStatus: async ({ request, fetch, locals }) => {
+        if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+            return fail(403, { action: 'toggleStatus', success: false, message: 'Permessi insufficienti' });
+        }
 		const formData = await request.formData();
 		const videoId = formData.get('videoId') as string;
 		const status = formData.get('status') as string;

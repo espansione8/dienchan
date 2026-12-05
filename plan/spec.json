@@ -2,8 +2,8 @@
   "project": "dienchan",
   "name": "Dienchan — Associazione Riflessologia Facciale",
   "description": "SvelteKit 5 portal for the Italian Dien Chan facial reflexology association: membership signup/renewal, practitioner directory, course and event catalogue with certificate generation, product e-commerce shop with Stripe payments, order and discount administration, and role-gated dashboards for users, formatori (trainers), riflessologi, admins and superadmins on MongoDB/Mongoose plus a small Drizzle SQLite messages table.",
-  "version": "0.1.11",
-  "generatedAt": "2026-09-10",
+  "version": "0.1.23",
+  "generatedAt": "2026-12-04",
   "techStack": {
     "framework": "SvelteKit 2.27",
     "runtime": "Svelte 5 runes",

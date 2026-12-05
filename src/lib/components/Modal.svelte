@@ -3,6 +3,7 @@
 	import { quintOut } from 'svelte/easing';
 	let {
 		isOpen = $bindable(false), // custom Dienchan, default use $bindable(false)
+		native = false, // use showModal(): browser focus trap + inert background
 		header = '',
 		headerBg = 'bg-primary',
 		children,
@@ -10,9 +11,10 @@
 		footerColor = 'text-error',
 		cssClass = ''
 	} = $props();
-	let modalCSS = `modal-box bg-white p-0 ${cssClass}`;
-	let headerCSS = `${headerBg} p-5 rounded-t-lg`;
-	let footerCSS = `${footerColor} pb-3 px-3`;
+	let modalCSS = $derived(`modal-box bg-white p-0 ${cssClass}`);
+	let headerCSS = $derived(`${headerBg} p-5 rounded-t-lg`);
+	let footerCSS = $derived(`${footerColor} pb-3 px-3`);
+	let dialogEl = $state<HTMLDialogElement | undefined>(undefined);
 
 	//////// INSTRUCTIONS
 
@@ -38,9 +40,43 @@
 	// </Modal>
 
 	////////
+
+	$effect(() => {
+		if (!native || !dialogEl) return;
+		if (isOpen && !dialogEl.open) dialogEl.showModal();
+		else if (!isOpen && dialogEl.open) dialogEl.close();
+	});
+
+	// showModal() makes the page inert but Chromium still lets Tab leave the
+	// dialog, so wrap Tab/Shift+Tab on the dialog's own first/last control.
+	const trapTab = (event: KeyboardEvent) => {
+		if (!native || event.key !== 'Tab') return;
+		const dialog = event.currentTarget as HTMLDialogElement;
+		const focusables = [...dialog.querySelectorAll<HTMLElement>(
+			'input:not([disabled]), button:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+		)].filter((element) => element.getClientRects().length > 0);
+		if (focusables.length === 0) return;
+		const first = focusables[0];
+		const last = focusables[focusables.length - 1];
+		const active = document.activeElement;
+		if (event.shiftKey && (active === first || active === dialog)) {
+			event.preventDefault();
+			last.focus();
+		} else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
+			event.preventDefault();
+			first.focus();
+		}
+	};
 </script>
 
-<dialog id="modal" class="modal" class:modal-open={isOpen}>
+<dialog
+	id="modal"
+	bind:this={dialogEl}
+	class="modal"
+	class:modal-open={isOpen}
+	onkeydown={trapTab}
+	oncancel={(event) => native && event.preventDefault()}
+>
 	<div
 		class={modalCSS}
 		in:scale|local={{ start: 0.9, duration: 400, easing: quintOut }}

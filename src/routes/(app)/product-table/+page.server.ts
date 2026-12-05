@@ -53,7 +53,10 @@ export const load: PageServerLoad = async ({ fetch, locals, url }) => {
 }
 
 export const actions: Actions = {
-	new: async ({ request, fetch }) => {
+	new: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'new', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const prodId = nanoid()
 		//const prodId = stringHash(crypto.randomUUID());
@@ -118,7 +121,10 @@ export const actions: Actions = {
 		}
 	},
 
-	modify: async ({ request, fetch }) => {
+	modify: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'modify', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const prodId = formData.get('prodId');
 		const title = formData.get('title') || '';
@@ -185,7 +191,10 @@ export const actions: Actions = {
 		}
 	},
 
-	delete: async ({ request, fetch }) => {
+	delete: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'delete', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const prodId = formData.get('prodId');
 
@@ -219,7 +228,10 @@ export const actions: Actions = {
 		}
 	},
 
-	filter: async ({ request, fetch }) => {
+	filter: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'filter', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const prodId = formData.get('prodId');
 		const title = formData.get('title');
@@ -270,7 +282,10 @@ export const actions: Actions = {
 		}
 	},
 
-	changeStatus: async ({ request, fetch }) => {
+	changeStatus: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'changeStatus', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const prodId = formData.get('prodId');
 		const status = formData.get('status');
@@ -315,7 +330,10 @@ export const actions: Actions = {
 		}
 	},
 
-changePromoStatus: async ({ request, fetch }) => {
+changePromoStatus: async ({ request, fetch, locals }) => {
+    if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+        return fail(403, { action: 'changePromoStatus', success: false, message: 'Permessi insufficienti' });
+    }
     const formData = await request.formData();
     const prodId = formData.get('prodId');
     const promoStatus = formData.get('promoStatus');
@@ -354,7 +372,10 @@ changePromoStatus: async ({ request, fetch }) => {
 			return fail(400, { action: 'changePromoStatus', success: false, message: 'Error changePromoStatus' });
 		}
 	},
-	setProdPic: async ({ request, fetch }) => {
+	setProdPic: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'setProdPic', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const prodId = formData.get('prodId');
 		const file = formData.get('fileUpload') as File;
@@ -432,7 +453,10 @@ changePromoStatus: async ({ request, fetch }) => {
 		}
 	},
 
-	delProdPic: async ({ request, fetch }) => {
+	delProdPic: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'delProdPic', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const prodId = formData.get('prodId');
 		const fileName = formData.get('fileName');
@@ -487,7 +511,10 @@ changePromoStatus: async ({ request, fetch }) => {
 		}
 	},
 
-	uploadCsv: async ({ request, fetch }) => {
+	uploadCsv: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'uploadCsv', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const file = formData.get('fileUpload');
 
@@ -551,7 +578,10 @@ changePromoStatus: async ({ request, fetch }) => {
 			return { action: 'uploadCsv', success: false, message: 'Errore server upload' };
 		}
 	},
-	changePage: async ({ request, fetch }) => {
+	changePage: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'changePage', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const navigation = formData.get('navigation');
 		const itemsPerPage = Number(formData.get('itemsPerPage'));
@@ -601,7 +631,10 @@ changePromoStatus: async ({ request, fetch }) => {
 		}
 	},
 
-	downloadCsv: async ({ request, fetch }) => {
+	downloadCsv: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'downloadCsv', success: false, message: 'Permessi insufficienti' });
+		}
 		try {
 			const resFetch = await fetch(`${BASE_URL}/api/mongo/find`, {
 				method: 'POST',
@@ -634,7 +667,10 @@ changePromoStatus: async ({ request, fetch }) => {
 		}
 	},
 
-	productSalesByMonth: async ({ fetch }) => {
+	productSalesByMonth: async ({ fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'productSalesByMonth', success: false, message: 'Permessi insufficienti' });
+		}
 		const currentYear = new Date().getFullYear();
 
 		try {

@@ -9,6 +9,7 @@ import { tools } from '$lib/tools/backendTools';
 import { customAlphabet } from 'nanoid';
 import Stripe from 'stripe';
 import { createCheckoutSession, createOfflineCheckout, setCheckoutNonceCookie } from '$lib/server/checkout';
+import { isRealBirthdate } from '$lib/server/validation';
 const nanoid = customAlphabet('123456789ABCDEFGHJKLMNPQRSTUVWXYZ', 12);
 // corsi ricorrenti: iscrizione ripetibile ogni mese, senza tracking abbonati/storico, mail dedicata via /api/mailer/new-order-12massaggi
 const RECURRING_COURSES = ['CQ112QCNK', 'F82B3JBZT']; // CQ112QCNK = Workshop: 12 Massaggi mattutini (layoutId PYSYPA4QCTH1), F82B3JBZT = corso del 15 di ogni mese (Van Tri Truong)
@@ -100,7 +101,7 @@ export const load: PageServerLoad = async ({ fetch, locals, params }) => {
 				apiKey: APIKEY,
 				schema: 'user', //product | order | user | layout | discount
 				query: { userId: id }, //IF USE Products.model -> types: course / product / membership / event
-				projection: { _id: 0, password: 0 }, // 0: exclude | 1: include
+				projection: { _id: 0, password: 0, fiscalCode: 0 }, // 0: exclude | 1: include
 				sort: { createdAt: -1 }, // 1:Sort ascending | -1:Sort descending
 				limit: 1,
 				skip: 0
@@ -277,6 +278,8 @@ export const actions: Actions = {	new: async ({ request, fetch, locals, cookies 
 		const country = formData.get('country') as string;
 		const phone = (formData.get('phone') as string) || '';
 		const mobilePhone = (formData.get('mobilePhone') as string) || '';
+		const birthdate = (formData.get('birthdate') as string) || '';
+		const fiscalCode = ((formData.get('fiscalCode') as string) || '').trim().toUpperCase();
 		const payment = formData.get('payment') as string;
 		const password1: any = (formData.get('password1') as string) || '';
 		const password2 = (formData.get('password2') as string) || '';
@@ -405,6 +408,9 @@ export const actions: Actions = {	new: async ({ request, fetch, locals, cookies 
 			// The product itself decides whether this is an event. The hidden form flag is
 			// client-controlled, so it must not decide the membership bundle or the CF guard.
 			const isEventProduct = dbProduct.type === 'event';
+			if (!locals.auth && !isEventProduct && (!isRealBirthdate(birthdate) || !/^[A-Z0-9]{16}$/.test(fiscalCode))) {
+				return fail(400, { action: 'new', success: false, message: 'Data di nascita e codice fiscale sono obbligatori' });
+			}
 
 			let orderCart: any[] = [];
 			if ((!isEventProduct && !locals.auth) || (!isEventProduct && !userHasMembership)) {
@@ -490,6 +496,8 @@ export const actions: Actions = {	new: async ({ request, fetch, locals, cookies 
 				? null
 				: {
 						name, surname, address, postalCode, city, county, country, phone, mobilePhone,
+						// Gli eventi non raccolgono i due campi: salvare null invece di stringa vuota
+						...(birthdate && fiscalCode ? { birthdate, fiscalCode } : {}),
 						passwordHash: hash(password1, SALT), howDidYouKnow: '', eventDetails: ''
 					};
 

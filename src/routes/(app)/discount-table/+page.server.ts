@@ -116,7 +116,10 @@ export const load: PageServerLoad = async ({ fetch, locals, url }) => {
 }
 
 export const actions: Actions = {
-	new: async ({ request, fetch }) => {
+	new: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'new', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const type = formData.get('type');
 		const selectedApplicability = formData.get('applicability') as string;
@@ -223,7 +226,10 @@ export const actions: Actions = {
 		}
 	},
 
-	modify: async ({ request, fetch }) => {
+	modify: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'modify', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const discountId = formData.get('discountId');
 		const code = formData.get('code')?.toString().toLowerCase().trim();
@@ -333,7 +339,10 @@ export const actions: Actions = {
 		}
 	},
 
-	delete: async ({ request, fetch }) => {
+	delete: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'delete', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const discountId = formData.get('discountId');
 
@@ -367,14 +376,17 @@ export const actions: Actions = {
 		}
 	},
 
-	filter: async ({ request, fetch }) => {
+	filter: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'filter', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const code = formData.get('code');
 		const discountId = formData.get('discountId');
 		const selectedApplicability = formData.get('selectedApplicability');
 		const type = formData.get('type');
 		const status = formData.get('status');
-		const referralEmail = formData.get('referralEmail').toString().trim();
+		const referralEmail = (formData.get('referralEmail')?.toString() || '').trim();
 
 		const resFetch = await fetch(`${BASE_URL}/api/mongo/find`, {
 			method: 'POST',
@@ -417,7 +429,10 @@ export const actions: Actions = {
 		}
 	},
 
-	changeStatus: async ({ request, fetch }) => {
+	changeStatus: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'changeStatus', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const discountId = formData.get('discountId');
 		const status = formData.get('status');

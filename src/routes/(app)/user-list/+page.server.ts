@@ -44,7 +44,7 @@ export const load: PageServerLoad = async ({ fetch, locals, url }) => {
 					}
 				},
 				sort: { surname: 1 }, // 1:Sort ascending | -1:Sort descending
-				projection: { _id: 0, password: 0 }, // 0: exclude | 1: include
+				projection: { _id: 0, password: 0, fiscalCode: 0 }, // 0: exclude | 1: include
 				limit: 40,
 				skip: 0
 			}),
@@ -186,7 +186,7 @@ export const actions: Actions = {
 						...(riflessologo && { userId: riflessologo })
 					},
 					sort: { surname: 1 },
-					projection: { _id: 0, password: 0 },
+					projection: { _id: 0, password: 0, fiscalCode: 0 },
 					limit: 40,
 					skip: 0
 				}),
@@ -244,7 +244,7 @@ export const actions: Actions = {
 						...(riflessologo && { userId: riflessologo })
 					},
 					sort: { surname: 1 },
-					projection: { _id: 0, password: 0 },
+					projection: { _id: 0, password: 0, fiscalCode: 0 },
 					limit: itemsPerPage,
 					skip: skipItems
 				}),

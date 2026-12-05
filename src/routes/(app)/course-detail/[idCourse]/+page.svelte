@@ -101,6 +101,8 @@
 		country: userData?.country || 'Italy',
 		phone: userData?.phone || '',
 		mobilePhone: userData?.mobilePhone || '',
+		birthdate: userData?.birthdate || '',
+		fiscalCode: userData?.fiscalCode || '',
 		payment: getCourse.type === 'course' ? 'Carta di credito' : 'Evento gratuito',
 		currentStep: 1
 	});
@@ -141,6 +143,8 @@
 		formData.country = userData?.country || 'Italy';
 		formData.phone = userData?.phone || '';
 		formData.mobilePhone = userData?.mobilePhone || '';
+		formData.birthdate = userData?.birthdate || '';
+		formData.fiscalCode = userData?.fiscalCode || '';
 		formData.payment = getCourse.type === 'course' ? 'Carta di credito' : 'Evento gratuito';
 		password1 = '';
 		password2 = '';
@@ -192,6 +196,13 @@
 				return false;
 			}
 			if (password1 !== password2) {
+				return false;
+			}
+		}
+
+		// Il primo corso include la tessera: nascita e codice fiscale servono al tesseramento.
+		if (!auth && getCourse.type === 'course') {
+			if (!formData.birthdate || !/^[A-Za-z0-9]{16}$/.test(formData.fiscalCode.trim())) {
 				return false;
 			}
 		}
@@ -882,6 +893,42 @@
 								bind:value={formData.mobilePhone}
 							/>
 						</div>
+
+						{#if !auth && getCourse.type === 'course'}
+							<div class="form-control w-full">
+								<label for="birthdate" class="label">
+									<span class="label-text font-medium">Data di nascita</span>
+								</label>
+								<input
+									id="birthdate"
+									name="birthdate"
+									type="date"
+									class="input input-bordered w-full"
+									required
+									readonly={closedInput}
+									bind:value={formData.birthdate}
+								/>
+							</div>
+
+							<div class="form-control w-full">
+								<label for="fiscalCode" class="label">
+									<span class="label-text font-medium">
+										Codice fiscale <span class="text-xs"> (16 caratteri) </span>
+									</span>
+								</label>
+								<input
+									id="fiscalCode"
+									name="fiscalCode"
+									type="text"
+									class="input input-bordered w-full uppercase"
+									placeholder="RSSMRA80A01H501U"
+									maxlength="16"
+									required
+									readonly={closedInput}
+									bind:value={formData.fiscalCode}
+								/>
+							</div>
+						{/if}
 					</div>
 				</div>
 			</div>

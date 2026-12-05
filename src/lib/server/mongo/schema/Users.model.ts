@@ -118,6 +118,7 @@ const UserSchema = new mongoose.Schema(
 		photoUpload: { type: String, default: null },
 		gender: { type: String, default: null },
 		birthdate: { type: String, default: null },
+		fiscalCode: { type: String, default: null }, // codice fiscale
 		socialSecurityNumber: { type: String, default: null },
 		card: {
 			cardId: { type: String, default: null },

@@ -11,6 +11,7 @@ import {
 	setCheckoutNonceCookie
 } from '$lib/server/checkout';
 import type { CheckoutFlow, NewUserData } from '$lib/server/checkout';
+import { isRealBirthdate } from '$lib/server/validation';
 
 const nanoid = customAlphabet('123456789ABCDEFGHJKLMNPQRSTUVWXYZ', 9)
 const stripe = new Stripe(STRIPE_KEY_BACK, {
@@ -117,6 +118,10 @@ const emailAlreadyRegistered = async (fetch: typeof globalThis.fetch, email: str
 	return rows.length > 0;
 };
 
+/** Codice fiscale: 16 caratteri alfanumerici. Il carattere di controllo non è verificato:
+ * le omocodie sono valide e un rifiuto sbagliato bloccherebbe un pagamento reale. */
+const isValidFiscalCode = (cf: string) => /^[A-Z0-9]{16}$/.test(cf);
+
 const INSURANCE_PRODUCT = {
 	title: 'Contributo Socio Praticante',
 	description:
@@ -219,6 +224,7 @@ const buildNewUserData = (
 	form: {
 		name: string; surname: string; address: string; postalCode: string; city: string;
 		county: string; country: string; phone: string; mobilePhone: string;
+		birthdate: string; fiscalCode: string;
 		password1: string; howDidYouKnow: string; eventDetails: string;
 	}
 ): NewUserData | null => {
@@ -233,6 +239,8 @@ const buildNewUserData = (
 		country: form.country,
 		phone: form.phone,
 		mobilePhone: form.mobilePhone,
+		birthdate: form.birthdate,
+		fiscalCode: form.fiscalCode,
 		passwordHash: hash(form.password1, SALT),
 		howDidYouKnow: form.howDidYouKnow,
 		eventDetails: form.eventDetails
@@ -269,11 +277,16 @@ export const actions: Actions = {
 		const password2 = (formData.get('password2') as string) || '';
 		const howDidYouKnow = (formData.get('howDidYouKnow') as string) || '';
 		const eventDetails = (formData.get('eventDetails') as string) || '';
+		const birthdate = (formData.get('birthdate') as string) || '';
+		const fiscalCode = ((formData.get('fiscalCode') as string) || '').trim().toUpperCase();
 
 		// ---- validation (nothing has been charged yet) ----
 		// "Come ci hai conosciuto?" riguarda solo una nuova iscrizione (utente non loggato).
 		if (!name || !surname || !email || !address || !city || !county || !postalCode || !country || !payment || (!locals.auth && !howDidYouKnow)) {
 			return fail(400, { action: 'new', success: false, message: 'Dati mancanti' });
+		}
+		if (!locals.auth && (!isRealBirthdate(birthdate) || !isValidFiscalCode(fiscalCode))) {
+			return fail(400, { action: 'new', success: false, message: 'Data di nascita e codice fiscale sono obbligatori' });
 		}
 		if ((howDidYouKnow === 'presentazione' || howDidYouKnow === 'fiera') && !eventDetails) {
 			return fail(400, { action: 'new', success: false, message: "Specifica i dettagli dell'evento" });
@@ -311,6 +324,7 @@ export const actions: Actions = {
 			};
 			const newUserData = buildNewUserData(locals, {
 				name, surname, address, postalCode, city, county, country, phone, mobilePhone,
+				birthdate, fiscalCode,
 				password1, howDidYouKnow, eventDetails
 			});
 
@@ -501,11 +515,16 @@ export const actions: Actions = {
 		const password2 = (formData.get('password2') as string) || '';
 		const howDidYouKnow = (formData.get('howDidYouKnow') as string) || '';
 		const eventDetails = (formData.get('eventDetails') as string) || '';
+		const birthdate = (formData.get('birthdate') as string) || '';
+		const fiscalCode = ((formData.get('fiscalCode') as string) || '').trim().toUpperCase();
 		const promoterId = (formData.get('promoterId') as string) || '';
 
 		// "Come ci hai conosciuto?" riguarda solo una nuova iscrizione (utente non loggato).
 		if (!name || !surname || !email || !address || !city || !county || !postalCode || !country || !payment || (!locals.auth && !howDidYouKnow)) {
 			return fail(400, { action: 'newWithInsurance', success: false, message: 'Dati mancanti' });
+		}
+		if (!locals.auth && (!isRealBirthdate(birthdate) || !isValidFiscalCode(fiscalCode))) {
+			return fail(400, { action: 'newWithInsurance', success: false, message: 'Data di nascita e codice fiscale sono obbligatori' });
 		}
 		if ((howDidYouKnow === 'presentazione' || howDidYouKnow === 'fiera') && !eventDetails) {
 			return fail(400, { action: 'newWithInsurance', success: false, message: "Specifica i dettagli dell'evento" });
@@ -543,6 +562,7 @@ export const actions: Actions = {
 			};
 			const newUserData = buildNewUserData(locals, {
 				name, surname, address, postalCode, city, county, country, phone, mobilePhone,
+				birthdate, fiscalCode,
 				password1, howDidYouKnow, eventDetails
 			});
 

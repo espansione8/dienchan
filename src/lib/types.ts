@@ -64,6 +64,7 @@ export type User = {
     photoUpload: string;
     gender: string;
     birthdate: string;
+    fiscalCode: string;
     socialSecurityNumber: string;
     card: {
         cardId: string;

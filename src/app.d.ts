@@ -32,6 +32,8 @@ declare global {
 			country: string;
 			phone: string;
 			mobilePhone: string;
+			birthdate: string;
+			fiscalCode: string;
 			email: string;
 			level: string;
 			addressPublic: boolean;

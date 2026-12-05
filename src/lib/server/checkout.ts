@@ -559,6 +559,11 @@ export interface NewUserData {
 	country: string;
 	phone: string;
 	mobilePhone: string;
+	// Only the membership / first-course checkouts collect these: product-cart guests and
+	// checkouts prepared before they existed legitimately send neither, so they stay optional
+	// and `resolveOrCreateUser` stores null instead of undefined.
+	birthdate?: string;
+	fiscalCode?: string;
 	passwordHash: string;
 	howDidYouKnow?: string;
 	eventDetails?: string;
@@ -618,6 +623,8 @@ export async function resolveOrCreateUser(
 		country: newUser.country,
 		phone: newUser.phone,
 		mobilePhone: newUser.mobilePhone,
+		birthdate: newUser.birthdate ?? null,
+		fiscalCode: newUser.fiscalCode ?? null,
 		password: newUser.passwordHash,
 		cookieId,
 		'membership.membershipSignUp': new Date(),

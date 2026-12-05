@@ -95,7 +95,10 @@ export const load: PageServerLoad = async ({ fetch, locals, url }) => {
 }
 
 export const actions: Actions = {
-	modify: async ({ request, fetch }) => {
+	modify: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'modify', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const orderId = formData.get('orderId');
 		const userId = formData.get('userId');
@@ -331,10 +334,59 @@ export const actions: Actions = {
 			}
 			const result = await resUpdate.json();
 
-			// The year is written to the user first and the order is marked only afterwards: if the
-			// user update fails the order stays unmarked, so the confirmation can be retried. A
-			// marker failure must not fail the request — the user side effect already happened —
-			// so it is logged instead of returned.
+			// The INSURANCE year keeps the write-then-mark order (markApplied below): a user
+			// update failure leaves the order unmarked so the confirmation can be retried, and
+			// a marker failure must not fail the request — the user side effect already
+			// happened — so it is logged instead of returned.
+			// Claim a side effect atomically BEFORE writing it. Two confirmations of the same
+			// bank transfer — two admins, or a double submit — both pass the
+			// `oldStatusPayment === 'pending'` check read above; only one may add the year.
+			const claimApplied = async (field: 'membershipApplied' | 'insuranceApplied') => {
+				const claimRes = await fetch(`${BASE_URL}/api/mongo/update`, {
+					method: 'POST',
+					body: JSON.stringify({
+						apiKey: APIKEY,
+						schema: 'order',
+						query: { orderId, [field]: { $ne: true } },
+						update: { $set: { [field]: true } },
+						options: { upsert: false },
+						multi: false
+					}),
+					headers: {
+						'Content-Type': 'application/json'
+					}
+				});
+				// 400 = nothing matched: another confirmation already claimed this order
+				if (claimRes.status === 400) return false;
+				if (!claimRes.ok) {
+					const errorText = await claimRes.text();
+					throw new Error(`order ${field} claim failed (${claimRes.status}): ${errorText}`);
+				}
+				return true;
+			};
+
+			// Release the claim when the user write failed, so the confirmation can be retried
+			// instead of leaving the order marked with no year on the account.
+			const releaseApplied = async (field: 'membershipApplied' | 'insuranceApplied') => {
+				const releaseRes = await fetch(`${BASE_URL}/api/mongo/update`, {
+					method: 'POST',
+					body: JSON.stringify({
+						apiKey: APIKEY,
+						schema: 'order',
+						query: { orderId },
+						update: { $set: { [field]: false } },
+						options: { upsert: false },
+						multi: false
+					}),
+					headers: {
+						'Content-Type': 'application/json'
+					}
+				});
+				if (!releaseRes.ok) {
+					console.error(`order ${field} release failed`, releaseRes.status, await releaseRes.text());
+				}
+			};
+
 			const markApplied = async (field: 'membershipApplied' | 'insuranceApplied') => {
 				const markerRes = await fetch(`${BASE_URL}/api/mongo/update`, {
 					method: 'POST',
@@ -469,7 +521,7 @@ export const actions: Actions = {
 				oldOrder[0]?.membershipDeferred === true &&
 				(orderCartItems ?? []).some((item: any) => item?.type === 'membership');
 
-			if (statusPayment === 'done' && oldStatusPayment === 'pending' && !membershipAlreadyApplied && (type === 'course' || type === 'membership' || insuranceIncludesMembership)) {
+			if (statusPayment === 'done' && oldStatusPayment === 'pending' && !membershipAlreadyApplied && (courseIncludesMembership || type === 'membership' || insuranceIncludesMembership)) {
 				const targetUserId = (userId as string) || orderUserId;
 
 				// A vitalizio paid by bank transfer is granted HERE, when the money is confirmed.
@@ -543,7 +595,7 @@ export const actions: Actions = {
 						membershipSet['membership.membershipExpiry'] = newExpiry;
 					}
 
-					if (Object.keys(membershipSet).length > 0) {
+					if (Object.keys(membershipSet).length > 0 && (await claimApplied('membershipApplied'))) {
 						const userUpdateFetch = await fetch(`${BASE_URL}/api/mongo/update`, {
 							method: 'POST',
 							body: JSON.stringify({
@@ -564,10 +616,11 @@ export const actions: Actions = {
 						if (!userUpdateFetch.ok) {
 							const errorText = await userUpdateFetch.text();
 							console.error('user update failed', userUpdateFetch.status, errorText);
+							await releaseApplied('membershipApplied');
 							return fail(400, { action: 'modify', success: false, message: errorText });
 						}
 
-						await markApplied('membershipApplied');
+						// the claim above already marked the order
 					}
 				}
 			}
@@ -691,7 +744,10 @@ export const actions: Actions = {
 		}
 	},
 
-	delete: async ({ request, fetch }) => {
+	delete: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'delete', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const orderId = formData.get('orderId');
 
@@ -883,7 +939,10 @@ export const actions: Actions = {
 		}
 	},
 
-	filter: async ({ request, fetch }) => {
+	filter: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'filter', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const orderId = formData.get('orderId');
 		const userId = formData.get('userId');
@@ -952,7 +1011,10 @@ export const actions: Actions = {
 		}
 	},
 
-	changePage: async ({ request, fetch }) => {
+	changePage: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'changePage', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const navigation = formData.get('navigation');
 		const itemsPerPage = Number(formData.get('itemsPerPage'));
@@ -1042,7 +1104,10 @@ export const actions: Actions = {
 		}
 	},
 
-	downloadCsv: async ({ request, fetch }) => {
+	downloadCsv: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'downloadCsv', success: false, message: 'Permessi insufficienti' });
+		}
 		try {
 			const resFetch = await fetch(`${BASE_URL}/api/mongo/find`, {
 				method: 'POST',

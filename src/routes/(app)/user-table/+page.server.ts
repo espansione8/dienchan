@@ -4,11 +4,16 @@ import { fail, error } from '@sveltejs/kit';
 import { pageAuth } from '$lib/pageAuth';
 import { customAlphabet } from 'nanoid'
 import { hash } from '$lib/tools/hash';
+import { isRealBirthdate } from '$lib/server/validation';
 import Papa from 'papaparse';
 const nanoid = customAlphabet('0123456789', 12)
 
 export const load: PageServerLoad = async ({ fetch, locals, url }) => {
 	pageAuth(url.pathname, locals.auth, 'page');
+
+	if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+		throw error(403, 'Accesso non autorizzato');
+	}
 
 	let getTable = [];
 	let itemCount = 0;
@@ -151,7 +156,11 @@ export const load: PageServerLoad = async ({ fetch, locals, url }) => {
 }
 
 export const actions: Actions = {
-	new: async ({ request, fetch }) => {
+	new: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'new', success: false, message: 'Permessi insufficienti' });
+		}
+
 		const formData = await request.formData();
 		const name = formData.get('name');
 		const surname = formData.get('surname');
@@ -223,7 +232,11 @@ export const actions: Actions = {
 		}
 	},
 
-	modify: async ({ request, fetch }) => {
+	modify: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'modify', success: false, message: 'Permessi insufficienti' });
+		}
+
 		const formData = await request.formData();
 		const userId = formData.get('userId');
 		const name = formData.get('name');
@@ -237,6 +250,8 @@ export const actions: Actions = {
 		const country = formData.get('country') || '';
 		const phone = formData.get('phone') || '';
 		const mobilePhone = formData.get('mobilePhone') || '';
+		const birthdate = formData.get('birthdate')?.toString().trim() || '';
+		const fiscalCode = (formData.get('fiscalCode')?.toString() || '').trim().toUpperCase();
 		const level = formData.get('level') as string;
 		const namePublic = !!(formData.get('namePublic'));
 		const surnamePublic = !!(formData.get('surnamePublic'));
@@ -262,6 +277,13 @@ export const actions: Actions = {
 			return fail(400, { action: 'modify', success: false, message: 'Dati mancanti' });
 		}
 
+		if (fiscalCode && !/^[A-Z0-9]{16}$/.test(fiscalCode)) {
+			return fail(400, { action: 'modify', success: false, message: 'Codice fiscale non valido: servono 16 caratteri alfanumerici' });
+		}
+		if (birthdate && !isRealBirthdate(birthdate)) {
+			return fail(400, { action: 'modify', success: false, message: 'Data di nascita non valida' });
+		}
+
 		const resFetch = fetch(`${BASE_URL}/api/mongo/update`, {
 			method: 'POST',
 			body: JSON.stringify({
@@ -280,6 +302,8 @@ export const actions: Actions = {
 						country,
 						phone,
 						mobilePhone,
+						birthdate: birthdate || null,
+						fiscalCode: fiscalCode || null,
 						isRiflessologo,
 						level,
 						namePublic,
@@ -350,7 +374,11 @@ export const actions: Actions = {
 		}
 	},
 
-	delete: async ({ request, fetch }) => {
+	delete: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'delete', success: false, message: 'Permessi insufficienti' });
+		}
+
 		const formData = await request.formData();
 		const userId = formData.get('userId');
 
@@ -384,7 +412,11 @@ export const actions: Actions = {
 		}
 	},
 
-	filter: async ({ request, fetch }) => {
+	filter: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'filter', success: false, message: 'Permessi insufficienti' });
+		}
+
 		const formData = await request.formData();
 		const level = formData.get('level');
 		const membershipLevel = formData.get('membershipLevel');
@@ -444,7 +476,11 @@ export const actions: Actions = {
 
 	},
 
-	changeStatus: async ({ request, fetch }) => {
+	changeStatus: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'changeStatus', success: false, message: 'Permessi insufficienti' });
+		}
+
 		const formData = await request.formData();
 		const userId = formData.get('userId');
 		const status = formData.get('status');
@@ -521,7 +557,10 @@ export const actions: Actions = {
 		}
 	},
 
-	changeInsurance: async ({ request, fetch }) => {
+	changeInsurance: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'changeInsurance', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const userId = formData.get('userId');
 		const insuranceStatus = formData.get('insuranceStatus');
@@ -577,7 +616,11 @@ export const actions: Actions = {
 		}
 	},
 
-	uploadCsv: async ({ request, fetch }) => {
+	uploadCsv: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'uploadCsv', success: false, message: 'Permessi insufficienti' });
+		}
+
 		const formData = await request.formData();
 		const file = formData.get('fileUpload');
 
@@ -732,7 +775,11 @@ export const actions: Actions = {
 		}
 	},
 
-	downloadCsv: async ({ request, fetch }) => {
+	downloadCsv: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'downloadCsv', success: false, message: 'Permessi insufficienti' });
+		}
+
 		try {
 			const resFetch = await fetch(`${BASE_URL}/api/mongo/find`, {
 				method: 'POST',
@@ -763,7 +810,11 @@ export const actions: Actions = {
 		}
 	},
 
-	changePage: async ({ request, fetch }) => {
+	changePage: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'changePage', success: false, message: 'Permessi insufficienti' });
+		}
+
 		const formData = await request.formData();
 		const navigation = formData.get('navigation');
 		const itemsPerPage = Number(formData.get('itemsPerPage'));
@@ -815,7 +866,11 @@ export const actions: Actions = {
 		}
 	},
 
-	modifyPoints: async ({ request, fetch }) => {
+	modifyPoints: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'modifyPoints', success: false, message: 'Permessi insufficienti' });
+		}
+
 		const formData = await request.formData();
 		const userId = formData.get('userId');
 		const pointsType = formData.get('pointsType');
@@ -972,7 +1027,11 @@ export const actions: Actions = {
 		}
 	},
 
-	approveTraining: async ({ request, fetch }) => {
+	approveTraining: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'approveTraining', success: false, message: 'Permessi insufficienti' });
+		}
+
 		const formData = await request.formData();
 		const userId = formData.get('userId');
 		const trainingDate = formData.get('trainingDate');
@@ -1059,7 +1118,11 @@ export const actions: Actions = {
 		}
 	},
 
-	delTraining: async ({ request, fetch }) => {
+	delTraining: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'delTraining', success: false, message: 'Permessi insufficienti' });
+		}
+
 		const formData = await request.formData();
 		const userId = formData.get('userId');
 		const fileName = formData.get('fileName');
@@ -1131,7 +1194,10 @@ export const actions: Actions = {
 		}
 	},
 
-	resetPassword: async ({ request, fetch }) => {
+	resetPassword: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'resetPassword', success: false, message: 'Permessi insufficienti' });
+		}
 		const data = await request.formData();
 		const resetEmail = data.get('resetEmail')?.toString().toLowerCase().trim() || '';
 		const newPass = nanoid(6);
@@ -1222,7 +1288,10 @@ export const actions: Actions = {
 		}
 	},
 
-	setProfilePic: async ({ request, fetch }) => {
+	setProfilePic: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'setProfilePic', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const userId = formData.get('userId');
 		const file = formData.get('fileUpload') as File;
@@ -1286,7 +1355,10 @@ export const actions: Actions = {
 			return fail(400, { action: 'setProfilePic', success: false, message: 'Errore upload' });
 		}
 	},
-	delProfilePic: async ({ request, fetch }) => {
+	delProfilePic: async ({ request, fetch, locals }) => {
+		if (locals.user?.level !== 'admin' && locals.user?.level !== 'superadmin') {
+			return fail(403, { action: 'delProfilePic', success: false, message: 'Permessi insufficienti' });
+		}
 		const formData = await request.formData();
 		const userId = formData.get('userId');
 		const fileName = formData.get('fileName');
