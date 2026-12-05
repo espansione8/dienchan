@@ -161,6 +161,8 @@ export const actions: Actions = {
 			let oldStatusPayment = '';
 			let orderCartItems = [];
 			let stockAlreadyRestored = false;
+			let membershipAlreadyApplied = false;
+			let insuranceAlreadyApplied = false;
 			// The cancel form only posts the orderId, so the enrolment side effects below have to
 			// take the buyer's identity from the order itself.
 			let orderEmail: string | null = null;
@@ -170,6 +172,8 @@ export const actions: Actions = {
 				oldStatusPayment = oldOrder[0].payment.statusPayment;
 				orderCartItems = oldOrder[0].cart;
 				stockAlreadyRestored = oldOrder[0].stockRestored === true;
+				membershipAlreadyApplied = oldOrder[0].membershipApplied === true;
+				insuranceAlreadyApplied = oldOrder[0].insuranceApplied === true;
 				orderEmail = oldOrder[0].invoicing?.email ?? oldOrder[0].shipping?.email ?? null;
 				orderUserId = oldOrder[0].userId ?? null;
 			}
@@ -327,6 +331,31 @@ export const actions: Actions = {
 			}
 			const result = await resUpdate.json();
 
+			// The year is written to the user first and the order is marked only afterwards: if the
+			// user update fails the order stays unmarked, so the confirmation can be retried. A
+			// marker failure must not fail the request — the user side effect already happened —
+			// so it is logged instead of returned.
+			const markApplied = async (field: 'membershipApplied' | 'insuranceApplied') => {
+				const markerRes = await fetch(`${BASE_URL}/api/mongo/update`, {
+					method: 'POST',
+					body: JSON.stringify({
+						apiKey: APIKEY,
+						schema: 'order',
+						query: { orderId },
+						update: { $set: { [field]: true } },
+						options: { upsert: false },
+						multi: false
+					}),
+					headers: {
+						'Content-Type': 'application/json'
+					}
+				});
+				if (!markerRes.ok) {
+					const errorText = await markerRes.text();
+					console.error(`order ${field} marker failed`, markerRes.status, errorText);
+				}
+			};
+
 			if (statusPayment === 'done' && oldStatusPayment === 'pending' && promoterId && type === 'course') {
 				const courseItem = (cartItem || orderCartItems).find((item: any) => item.type === 'course');
 				if (courseItem) {
@@ -426,13 +455,21 @@ export const actions: Actions = {
 
 			// Il piano "Socio praticante" (225 €) include la quota associativa: un ordine assicurativo
 			// con una voce membership nel carrello deve rinnovare la tessera alla conferma del bonifico,
-			// come fa il ramo carta (membership-insurance). Solo type 'insurance': i corsi aggiornano
-			// già la tessera in courseHandler, sommarla anche qui conterebbe due anni.
+			// come fa il ramo carta (membership-insurance). Anche i corsi con tessera inclusa
+			// passano di qui: courseHandler li salta finché il bonifico è pending.
 			const insuranceIncludesMembership =
 				type === 'insurance' &&
 				(orderCartItems ?? []).some((item: any) => item?.type === 'membership');
 
-			if (statusPayment === 'done' && oldStatusPayment === 'pending' && (type === 'course' || type === 'membership' || insuranceIncludesMembership)) {
+			// Un corso con la tessera nel carrello: il bonifico la rinnova QUI alla conferma, ma
+			// solo per gli ordini nuovi (membershipDeferred). Quelli creati prima della correzione
+			// hanno già ricevuto l'anno da courseHandler: sommare anche qui lo raddoppierebbe.
+			const courseIncludesMembership =
+				type === 'course' &&
+				oldOrder[0]?.membershipDeferred === true &&
+				(orderCartItems ?? []).some((item: any) => item?.type === 'membership');
+
+			if (statusPayment === 'done' && oldStatusPayment === 'pending' && !membershipAlreadyApplied && (type === 'course' || type === 'membership' || insuranceIncludesMembership)) {
 				const targetUserId = (userId as string) || orderUserId;
 
 				// A vitalizio paid by bank transfer is granted HERE, when the money is confirmed.
@@ -482,17 +519,19 @@ export const actions: Actions = {
 						membershipSet['membership.membershipLevel'] = 'Socio vitalizio';
 						membershipSet['membership.membershipStatus'] = true;
 						membershipSet['membership.membershipExpiry'] = new Date(Date.now() + 36500 * 24 * 60 * 60 * 1000);
-					} else if (type === 'membership' || insuranceIncludesMembership) {
+					} else if (type === 'membership' || insuranceIncludesMembership || courseIncludesMembership) {
 						// Rinnovo ANTICIPATO (tessera ancora valida) → un anno si somma alla scadenza
 						// attuale. Rinnovo TARDIVO o prima tessera → 12 mesi dalla data di pagamento
-						// confermato, che per il bonifico è questa conferma.
-						// Stessa regola di membershipHandler (carta). I corsi non passano di qui:
-						// course-detail usa createOfflineCheckout e la tessera la aggiorna già
-						// courseHandler, sommarla anche qui raddoppierebbe.
+						// confermato, che per il bonifico è questa conferma. Stessa regola di
+						// membershipHandler (carta).
+						// Per i corsi la sola data non basta: un ospite creato dall'ordine ha già la
+						// scadenza di default a +1 anno, e sommarla darebbe due anni. Si somma solo a una
+						// tessera davvero attiva (membershipStatus true); la prima tessera parte da adesso.
 						const currentExpiry = currentMembership.membershipExpiry
 							? new Date(currentMembership.membershipExpiry)
 							: null;
 						const stillActive =
+							(type !== 'course' || currentMembership.membershipStatus === true) &&
 							currentExpiry !== null &&
 							Number.isFinite(currentExpiry.getTime()) &&
 							currentExpiry.getTime() > Date.now();
@@ -527,6 +566,8 @@ export const actions: Actions = {
 							console.error('user update failed', userUpdateFetch.status, errorText);
 							return fail(400, { action: 'modify', success: false, message: errorText });
 						}
+
+						await markApplied('membershipApplied');
 					}
 				}
 			}
@@ -535,7 +576,7 @@ export const actions: Actions = {
 			// copertura si somma alla scadenza attuale (o decorre da oggi se è già scaduta), come
 			// fa insuranceHandler per la carta. Una prima adesione non ha `insuranceExpiry` e
 			// resta in attesa del modulo firmato.
-			if (statusPayment === 'done' && oldStatusPayment === 'pending' && type === 'insurance') {
+			if (statusPayment === 'done' && oldStatusPayment === 'pending' && !insuranceAlreadyApplied && type === 'insurance') {
 				const targetUserId = (userId as string) || orderUserId;
 
 				if (targetUserId) {
@@ -595,6 +636,8 @@ export const actions: Actions = {
 							console.error('insurance user update failed', insuranceUpdateRes.status, errorText);
 							return fail(400, { action: 'modify', success: false, message: errorText });
 						}
+
+						await markApplied('insuranceApplied');
 					}
 				}
 			}

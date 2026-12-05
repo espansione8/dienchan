@@ -33,6 +33,12 @@ const orderSchema = new Schema(
 		orderConfirmed: { type: Boolean, default: false },
 		// set when a cancelled order has had its stock returned, so the return cannot happen twice
 		stockRestored: { type: Boolean, default: false },
+		// set once the membership/insurance year has been written to the user, so confirming the
+		// same order again cannot add a second year
+		membershipApplied: { type: Boolean, default: false },
+		insuranceApplied: { type: Boolean, default: false },
+		// Bonifico di un corso con tessera: il rinnovo si applica alla conferma, non alla creazione.
+		membershipDeferred: { type: Boolean, default: false },
 		totalPoints: { type: Number, default: 0 },
 		totalValue: { type: Number, default: 0 },
 		totalDiscount: { type: Number, default: 0 },

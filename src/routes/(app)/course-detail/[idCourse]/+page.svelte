@@ -27,7 +27,7 @@
 	} from 'lucide-svelte';
 
 	const { data } = $props();
-	const { getCourse, formatoreData, auth, userData, bundleProducts } = data;
+	const { getCourse, formatoreData, auth, userData, membershipValid, bundleProducts } = data;
 	//console.log('bundleProducts', bundleProducts);
 
 	// calcolo il prezzo effettivo
@@ -79,7 +79,7 @@
 	// 	return total;
 	// });
 	let subTotal = $derived(
-		(!auth && getCourse.type === 'course') || (!userData?.membership.membershipStatus && getCourse.type === 'course')
+		(!auth || !membershipValid) && getCourse.type === 'course'
 			? grandTotal() - totalDiscount() + 25
 			: grandTotal() - totalDiscount()
 	);
@@ -644,7 +644,7 @@
 											<p class="font-medium text-xl text-blue-900">+25 €</p>
 										</div>
 									</div>
-								{:else if !userData?.membership.membershipStatus && getCourse.type === 'course'}
+								{:else if !membershipValid && getCourse.type === 'course'}
 									<div class="flex items-center gap-3">
 										<div class="bg-blue-100 p-2 rounded-full">
 											<Coins class="w-5 h-5 text-blue-700" />
@@ -1157,7 +1157,7 @@
 								<span class="text-base-content/80 font-medium">Tesseramento per il primo corso</span>
 								<span class="font-semibold">25.00 €</span>
 							</div>
-						{:else if !userData?.membership.membershipStatus && getCourse.type === 'course'}
+						{:else if !membershipValid && getCourse.type === 'course'}
 							<div class="flex justify-between items-center py-2 border-b border-base-300">
 								<span class="text-base-content/80 font-medium">Rinnovo tessera</span>
 								<span class="font-semibold">25.00 €</span>
@@ -1201,7 +1201,6 @@
 				{#if promoterId}
 					<input type="hidden" name="promoterId" value={promoterId} />
 				{/if}
-				<input type="hidden" name="isEvent" value={getCourse.type === 'event'} class="hidden" />
 			</div>
 
 			<!-- Navigation -->

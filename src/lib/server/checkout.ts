@@ -658,6 +658,10 @@ function buildOrderDoc(pending: any, userId: string, cart: any[]) {
 		invoicing: p.invoicing ?? base.invoicing,
 		shipping: p.shipping ?? base.shipping ?? p.invoicing ?? base.invoicing,
 		storePickUp: base.storePickUp ?? false,
+		// A pending transfer has not paid yet: the 25 € membership is granted by order-table
+		// when the payment is confirmed. Orders created before this marker keep their old
+		// behaviour (courseHandler already applied the year at creation).
+		membershipDeferred: p.statusPayment === 'pending' && cart.some((item: any) => item?.type === 'membership'),
 		payment: {
 			// offline (bank transfer) orders go through the same materialiser, so the method and
 			// status must come from the payload rather than being assumed to be a paid card
@@ -738,6 +742,22 @@ async function upsertOrder(pending: any, userId: string, cart: any[]) {
 		{ $setOnInsert: buildOrderDoc(pending, userId, cart) },
 		{ upsert: true, new: true }
 	);
+}
+
+/**
+ * Record on the order that its membership/insurance year has been written to the user, so a
+ * later confirmation of the same order (order-table) cannot apply it a second time.
+ *
+ * Called only after the user update succeeded. A marker failure is logged, never thrown: the
+ * user document has already changed, and releasing the `once()` claim over it would make the
+ * retry add a second year.
+ */
+async function markOrderApplied(orderId: string, field: 'membershipApplied' | 'insuranceApplied') {
+	try {
+		await OrderModel.updateOne({ orderId }, { $set: { [field]: true } });
+	} catch (err) {
+		console.error(`order ${field} marker failed:`, err);
+	}
 }
 
 async function decrementStock(cart: any[]) {
@@ -869,6 +889,8 @@ const membershipHandler: FlowHandler = async (pending) => {
 					'membership.membershipExpiry': expiry
 				}
 			});
+
+			await markOrderApplied(pending.orderId, 'membershipApplied');
 		});
 	}
 
@@ -915,6 +937,10 @@ const insuranceHandler: FlowHandler = async (pending) => {
 			return;
 		}
 
+		// Bonifico: il pagamento non è ancora confermato. La copertura la prolunga order-table
+		// al passaggio pending→done; applicarla anche qui aggiungerebbe un secondo anno.
+		if (p.statusPayment === 'pending') return;
+
 		const expiry = storedExpiry.getTime() > Date.now() ? storedExpiry : new Date();
 		expiry.setFullYear(expiry.getFullYear() + 1);
 
@@ -924,6 +950,8 @@ const insuranceHandler: FlowHandler = async (pending) => {
 				'insurance.insuranceExpiry': expiry
 			}
 		});
+
+		await markOrderApplied(pending.orderId, 'insuranceApplied');
 	});
 
 	if (!p.mailSent) {
@@ -985,20 +1013,47 @@ const cartHandler: FlowHandler = async (pending) => {
  */
 const courseHandler: FlowHandler = async (pending) => {
 	const p = pending.payload ?? {};
-	const { userId } = await resolveUserResumable(pending, { activateMembership: true });
-
 	const cart = p.cart ?? [];
+	// A course can carry the 25 € membership line. A pending bank transfer has not been paid yet,
+	// so the account must not be created as a member: order-table grants the year when the
+	// transfer is confirmed. Events carry no membership line and keep their previous behaviour.
+	const chargesMembership = cart.some((item: any) => item?.type === 'membership');
+	const { userId, cookieId } = await resolveUserResumable(pending, {
+		activateMembership: p.statusPayment !== 'pending' || !chargesMembership
+	});
+
 	const order = await upsertOrder(pending, userId, cart);
 
-	if (p.membershipUpdate) {
-		const expiry = new Date();
-		expiry.setFullYear(expiry.getFullYear() + 1);
-		await mongoUpdate('user', { userId }, {
-			$set: {
-				'membership.membershipLevel': 'Socio ordinario',
-				'membership.membershipExpiry': expiry,
-				'membership.membershipStatus': true
+	if (p.membershipUpdate && !(p.statusPayment === 'pending' && chargesMembership)) {
+		// Early renewal → add a year to the stored expiry, like membershipHandler. `once()` makes
+		// the read-modify-write safe on materialisation retries; without it a retry would add a
+		// second year. A just-created account already has the schema-default year, so it must not
+		// be stacked on top of it.
+		await once(pending, 'courseMembershipApplied', async () => {
+			const now = new Date();
+			let base = now;
+			if (!cookieId) {
+				const currentUser = await UserModel.findOne({ userId }).lean<any>();
+				const storedExpiry = currentUser?.membership?.membershipExpiry
+					? new Date(currentUser.membership.membershipExpiry)
+					: null;
+				const stillActive =
+					currentUser?.membership?.membershipStatus === true &&
+					storedExpiry !== null &&
+					Number.isFinite(storedExpiry.getTime()) &&
+					storedExpiry.getTime() > now.getTime();
+				if (stillActive) base = storedExpiry!;
 			}
+
+			const expiry = new Date(base);
+			expiry.setFullYear(expiry.getFullYear() + 1);
+			await mongoUpdate('user', { userId }, {
+				$set: {
+					'membership.membershipLevel': 'Socio ordinario',
+					'membership.membershipExpiry': expiry,
+					'membership.membershipStatus': true
+				}
+			});
 		});
 	}
 

@@ -20,6 +20,56 @@ const stripe = new Stripe(STRIPE_KEY_BACK, {
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+/**
+ * A stored expiry on its own does not prove a membership: every account gets a schema-default
+ * expiry one year ahead (cart guests included), so trusting the date alone would give a free
+ * membership to accounts that never paid. The card is valid when the status flag is true, or
+ * when the date is still in the future AND a paid order already contains a membership line.
+ */
+const hasPaidMembership = async (fetch: typeof globalThis.fetch, userId: string) => {
+	try {
+		const res = await fetch(`${BASE_URL}/api/mongo/find`, {
+			method: 'POST',
+			body: JSON.stringify({
+				apiKey: APIKEY,
+				schema: 'order',
+				query: { userId, 'payment.statusPayment': 'done', 'cart.type': 'membership' },
+				projection: { _id: 0, orderId: 1 },
+				sort: { orderDate: -1 },
+				limit: 1,
+				skip: 0
+			}),
+			headers: { 'Content-Type': 'application/json' }
+		});
+		if (!res.ok) {
+			console.error('membership order lookup failed', res.status, await res.text());
+			return false;
+		}
+		const rows = await res.json();
+		return Array.isArray(rows) && rows.length > 0;
+	} catch (err) {
+		console.error('membership order lookup threw:', err);
+		return false;
+	}
+};
+
+const hasValidMembership = async (fetch: typeof globalThis.fetch, user: any) => {
+	const status = user?.membership?.membershipStatus === true;
+	const rawExpiry = user?.membership?.membershipExpiry;
+	const expiry = rawExpiry ? new Date(rawExpiry) : null;
+	// Same day-granularity rule as hooks.server.ts: the card stays valid through its expiry day,
+	// so a member is not charged 25 € again on the last day of the year they already paid for.
+	const today = new Date();
+	today.setHours(0, 0, 0, 0);
+	const expiryValid =
+		expiry !== null && Number.isFinite(expiry.getTime()) && expiry.getTime() >= today.getTime();
+
+	// A true flag with an expired date is a lapsed card (hooks normally clears the flag first).
+	if (status) return expiry === null || expiryValid;
+	if (!expiryValid || !user?.userId) return false;
+	return hasPaidMembership(fetch, user.userId);
+};
+
 export const load: PageServerLoad = async ({ fetch, locals, params }) => {
 	//console.log('stripe:', STRIPE_KEY_FRONT);
 
@@ -114,12 +164,15 @@ export const load: PageServerLoad = async ({ fetch, locals, params }) => {
 		throw error(500, 'Server error');
 	}
 
+	const membershipValid = await hasValidMembership(fetch, locals.user);
+
 	return {
 		getCourse: getCourse[0],
 		formatoreData: formatoreData[0] ?? null,
 		// 
 		auth: locals.auth,
 		userData: locals.user,
+		membershipValid,
 		bundleProducts: getCourse[0].layoutView?.bundleProducts ?? [],
 		stripePublishableKey: STRIPE_KEY_FRONT
 	};
@@ -233,7 +286,6 @@ export const actions: Actions = {	new: async ({ request, fetch, locals, cookies 
 		const discountList = formData.get('discountList') as string;
 		const totalDiscount = formData.get('totalDiscount') || 0;
 		const promoterId = formData.get('promoterId') as string | null;
-		const isEvent = formData.get('isEvent') === 'true';
 		const bundle = formData.get('bundleProducts');
 		const bundleProducts = JSON.parse(String(bundle)) || [];
 		const existingNotes = (formData.get('orderNotes') as string) || '';
@@ -275,7 +327,6 @@ export const actions: Actions = {	new: async ({ request, fetch, locals, cookies 
 		if (!locals.auth && (password1 == '' || password2 == '')) {
 			return fail(400, { action: 'new', success: false, message: 'Password non valide' });
 		}
-
 		// A guest must not attach an order to an account they may not control — checked before
 		// ANY payment method is started, so blocking here never costs the customer money.
 		if (!locals.auth && (await emailAlreadyRegistered(fetch, email))) {
@@ -323,13 +374,7 @@ export const actions: Actions = {	new: async ({ request, fetch, locals, cookies 
 
 			const finalNotes = existingNotes && discountNotes ? `${existingNotes}\n\n${discountNotes}` : existingNotes || discountNotes;
 
-			const userHasMembership = locals.user?.membership?.membershipStatus;
-			let orderCart: any[] = [];
-			if ((!isEvent && !locals.auth) || (!isEvent && !userHasMembership)) {
-				orderCart = [...bundleProducts, cartItem, membership[0]];
-			} else {
-				orderCart = [...bundleProducts, cartItem];
-			}
+			const userHasMembership = await hasValidMembership(fetch, locals.user);
 
 			// ---- authoritative pricing (floor check) ----
 			// The charge must at least cover the DB price of the item being bought, less the
@@ -357,7 +402,30 @@ export const actions: Actions = {	new: async ({ request, fetch, locals, cookies 
 				return fail(400, { action: 'new', success: false, message: 'Prodotto non trovato' });
 			}
 
-			const priceSource = cartItem.type === 'course' ? (dbProduct.layoutView ?? {}) : dbProduct;
+			// The product itself decides whether this is an event. The hidden form flag is
+			// client-controlled, so it must not decide the membership bundle or the CF guard.
+			const isEventProduct = dbProduct.type === 'event';
+
+			let orderCart: any[] = [];
+			if ((!isEventProduct && !locals.auth) || (!isEventProduct && !userHasMembership)) {
+				orderCart = [...bundleProducts, cartItem, membership[0]];
+			} else {
+				orderCart = [...bundleProducts, cartItem];
+			}
+
+			// La tessera da 25 € la aggiunge il server, non il form: il totale inviato deve
+			// coprirla, altrimenti l'ordine porterebbe una voce mai pagata che alla conferma
+			// del bonifico fa guadagnare un anno. Il prezzo è quello del prodotto a DB.
+			const membershipSurcharge =
+				!isEventProduct && !userHasMembership ? Number(membership[0].price) : 0;
+			if (!Number.isFinite(membershipSurcharge)) {
+				return fail(400, { action: 'new', success: false, message: 'Prezzo tessera non valido' });
+			}
+
+			// The product's own type decides which price field is authoritative: a client that
+			// declares a course item as an event must not switch the floor to the cheaper
+			// top-level `price` of the course document.
+			const priceSource = dbProduct.type === 'course' ? (dbProduct.layoutView ?? {}) : dbProduct;
 			const promoActive =
 				priceSource.promoStatus === 'enabled' &&
 				Number(priceSource.promoPrice) > 0 &&
@@ -405,7 +473,7 @@ export const actions: Actions = {	new: async ({ request, fetch, locals, cookies 
 			// Compare in cents: rounding to whole euros let a tampered form pay up to 0.99 € less
 			// (e.g. 199.60 against 200.00 both round to 200).
 			const cents = (value: number) => Math.round(value * 100);
-			if (cents(Number(totalValue)) < cents(baseTotal - serverDiscount)) {
+			if (cents(Number(totalValue)) < cents(baseTotal - serverDiscount + membershipSurcharge)) {
 				return fail(400, { action: 'new', success: false, message: 'Totale non valido' });
 			}
 
@@ -452,7 +520,7 @@ export const actions: Actions = {	new: async ({ request, fetch, locals, cookies 
 				invoicing,
 				shipping,
 				orderNotes: finalNotes,
-				membershipUpdate: !locals.user?.membership?.membershipStatus,
+				membershipUpdate: !userHasMembership,
 				subscriber: {
 					userId: currentUserId,
 					email, name, surname, phone, mobilePhone,
